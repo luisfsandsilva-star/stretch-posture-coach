@@ -24,6 +24,11 @@
     max-width:260px;overflow:hidden;text-overflow:ellipsis}
   .cap small{display:block;color:#c3c2b7;white-space:normal;max-width:240px}
   .cap.dim{opacity:.55}
+  .cap.compact{padding:2px 3px;border-left-width:0;background:none}
+  .cap.compact .t,.cap.compact small{display:none}
+  .cap.compact:hover{z-index:5000!important;background:rgba(16,17,22,.95);border-left-width:4px;padding:4px 8px}
+  .cap.compact:hover .t,.cap.compact:hover small{display:inline}
+  .cap.compact:hover small{display:block}
   .muted{color:#898781}
 </style>
 <script type="importmap">{"imports": {"three": "/vendor/three.module.js"}}</script>
@@ -33,7 +38,9 @@
   <span class="muted">drag = orbit · right-drag = pan · wheel = zoom ·</span> <a href="./">back to report</a><br>
   <label><input type="checkbox" id="tHeat" checked> posture heat map</label>
   <label><input type="checkbox" id="tCap" checked> captions</label>
-  <label><input type="checkbox" id="tOcc" checked> lidar walls</label><br>
+  <label><input type="checkbox" id="tOcc" checked> lidar walls</label>
+  <label><input type="checkbox" id="tGraph" checked> scene graph</label><br>
+  <div id="graphinfo" class="muted"></div>
   <label>ceiling cut <input type="range" id="tCeil" min="1.0" max="3.2" step="0.1" value="2.2" style="width:110px;vertical-align:middle">
     <span id="ceilv">2.2 m</span></label>
   <div id="legend"></div>
@@ -127,6 +134,28 @@ if (ov.occupancy) {
 $('tOcc').onchange = (e) => { occGroup.visible = e.target.checked; };
 
 // --- posture heat map: mean REBA per floor cell (diverging blue <-> gray <-> red)
+// --- scene graph: furniture boxes with labels, coloured by class (scene/scene_graph.json)
+const graphGroup = new THREE.Group(); scene.add(graphGroup);
+try {
+  const r = await fetch('scene/scene_graph.json');
+  if (r.ok) {
+    const sg = await r.json();
+    const COL = { table: 0x3987e5, chair: 0xe66767, sofa: 0x9b6bd6, bed: 0x9b6bd6, cabinet: 0x19a979, low_object: 0x8a8a8a, screen: 0xfab219 };
+    for (const b of sg.boxes || []) {
+      if (b.label === 'object' || b.label === 'tall_object') continue;
+      const [l, w, h] = b.s, c = Math.cos(b.yaw), s = Math.sin(b.yaw);
+      const at = (u, v, z) => new THREE.Vector3(b.c[0] + c * u - s * v, b.c[1] + s * u + c * v, z);
+      const P = [[l / 2, w / 2], [-l / 2, w / 2], [-l / 2, -w / 2], [l / 2, -w / 2]], seg = [];
+      for (let i = 0; i < 4; i++) { const [a0, b0] = P[i], [a1, b1] = P[(i + 1) % 4]; seg.push(at(a0, b0, 0.02), at(a1, b1, 0.02), at(a0, b0, h), at(a1, b1, h), at(a0, b0, 0.02), at(a0, b0, h)); }
+      graphGroup.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(seg),
+        new THREE.LineBasicMaterial({ color: COL[b.label] || 0x8a8a8a, transparent: true, opacity: 0.7 })));
+    }
+    const parts = Object.entries(sg.summary || {}).filter(([k]) => !['object', 'tall_object', 'wall'].includes(k)).map(([k, n]) => `${n} ${k.replace('_', ' ')}`);
+    $('graphinfo').textContent = `scene graph: ${parts.join(', ')} · ${(sg.edges || []).length} relations`;
+  }
+} catch (e) { /* older session: no scene graph */ }
+$('tGraph').onchange = (e) => { graphGroup.visible = e.target.checked; };
+
 const heatGroup = new THREE.Group(); scene.add(heatGroup);
 const heat = ov.heat || { cells: [] };
 if (heat.cells && heat.cells.length) {
@@ -155,10 +184,11 @@ caps.forEach((c, k) => {
   const el = document.createElement('div');
   el.className = 'cap'; el.style.borderColor = c.color;
   const ink = c.level === 'warning' ? '#0b0b0b' : '#fff';
-  el.innerHTML = `<span class="num" style="background:${c.color};color:${ink}">${c.id}</span> ${c.icon} <b>${esc(c.title)}</b><small>${esc(c.text || '')}</small>`;
+  el.innerHTML = `<span class="num" style="background:${c.color};color:${ink}">${c.id}</span><span class="t"> ${c.icon} <b>${esc(c.title)}</b></span><small>${esc(c.text || '')}</small>`;
   document.body.appendChild(el);
   el.onclick = () => focus(c);
-  labels.push({ el, c, p: new THREE.Vector3(c.pos[0], c.pos[1], top) });
+  const prio = { critical: 0, warning: 2, good: 1, serious: 3 }[c.level] ?? 4;
+  labels.push({ el, c, p: new THREE.Vector3(c.pos[0], c.pos[1], top), prio });
   const li = document.createElement('li');
   const t = c.t ? new Date(c.t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
   li.innerHTML = `<span class="num" style="background:${c.color};color:${ink}">${c.id}</span><span><span class="muted">${t}</span> ${c.icon} ${esc(c.title)} <span class="muted">${esc(c.text || '')}</span></span>`;
@@ -169,11 +199,11 @@ if (!caps.length) $('caps').innerHTML = '<li class="muted">No alerts or coaching
 function esc(s) { return String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch])); }
 $('tCap').onchange = (e) => { pinGroup.visible = e.target.checked; labels.forEach((l) => { l.el.style.display = e.target.checked ? '' : 'none'; }); };
 
-// --- orbit camera (small, dependency-free)
-g.computeBoundingBox();
-const bb = g.boundingBox;
-const target = new THREE.Vector3().addVectors(bb.min, bb.max).multiplyScalar(0.5); target.z = 0.6;
-let radius = Math.max(4, Math.hypot(bb.max.x - bb.min.x, bb.max.y - bb.min.y) * 0.9), az = -Math.PI / 2 - 0.5, el = 0.85;
+// --- orbit camera (small, dependency-free): frame the bulk of the room (5th-95th percentile, not stray points)
+const pct = (k, q) => { const a = []; for (let i = k; i < xyz.length; i += 3 * Math.max(1, Math.floor(n / 20000))) a.push(xyz[i]); a.sort((u, w) => u - w); return a[Math.floor(q * (a.length - 1))] || 0; };
+const bb = { min: { x: pct(0, 0.05), y: pct(1, 0.05) }, max: { x: pct(0, 0.95), y: pct(1, 0.95) } };
+const target = new THREE.Vector3((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, 0.6);
+let radius = Math.max(4, Math.hypot(bb.max.x - bb.min.x, bb.max.y - bb.min.y) * 1.3), az = -Math.PI / 2 - 0.5, el = 0.85;
 function place() {
   camera.position.set(target.x + radius * Math.cos(el) * Math.cos(az), target.y + radius * Math.cos(el) * Math.sin(az), target.z + radius * Math.sin(el));
   camera.lookAt(target);
@@ -199,15 +229,24 @@ const v = new THREE.Vector3();
 renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
   const show = $('tCap').checked;
-  labels.forEach((l, i) => {
+  // declutter: alarms first, then improvements, then newest; a label that would overlap one already placed
+  // shrinks to its numbered badge (hover to read it)
+  const placed = [];
+  [...labels].sort((a, b) => a.prio - b.prio || (b.c.t || 0) - (a.c.t || 0)).forEach((l) => {
     v.copy(l.p).project(camera);
     const vis = show && v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
     l.el.style.display = vis ? '' : 'none';
-    if (vis) { l.el.style.left = `${(v.x + 1) / 2 * innerWidth}px`; l.el.style.top = `${(1 - v.y) / 2 * innerHeight}px`;
-      l.el.style.zIndex = String(1000 - Math.round(v.z * 500)); }
+    if (!vis) return;
+    const x = (v.x + 1) / 2 * innerWidth, y = (1 - v.y) / 2 * innerHeight;
+    const r = { x0: x - 130, x1: x + 130, y0: y - 52, y1: y };
+    const hit = placed.some((q) => !(r.x1 < q.x0 || r.x0 > q.x1 || r.y1 < q.y0 || r.y0 > q.y1));
+    l.el.classList.toggle('compact', hit);
+    if (!hit) placed.push(r);
+    l.el.style.left = `${x}px`; l.el.style.top = `${y}px`;
+    l.el.style.zIndex = String(hit ? 100 : 1000 - Math.round(v.z * 500));
   });
 });
-window.__scene = { camera, focus, caps };
+window.__scene = { camera, focus, caps, view: (a, e, r, tx, ty) => { az = a; el = e; radius = r; if (tx != null) target.set(tx, ty, 0.6); place(); } };
 </script>
 </body>
 </html>

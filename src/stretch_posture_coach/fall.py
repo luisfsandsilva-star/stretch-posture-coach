@@ -36,6 +36,8 @@ class FallFeatures:
     hip_y: float | None = None  # normalized image y of the hip midpoint (down = larger)
     torso_len: float | None = None  # normalized image length shoulder-mid -> hip-mid
     hand_raised: bool = False
+    support: str | None = None  # scene graph: what is under the hips ("floor", "sofa", "bed", "chair", ...)
+    cam_dps: float | None = None  # camera rotation speed (deg/s) from the registered pose: the robot's own motion
 
 
 def hip_height_from_depth(
@@ -98,6 +100,8 @@ class FallDetector:
         self._upright_since = None
         self._hand_since = None
         self._last_present_t = None
+        self._absent_since = None
+        self._moving_until = -1e9
 
     def _p(self, k, d):
         return float(self.c.get(k, d))
@@ -160,16 +164,46 @@ class FallDetector:
 
         if f.present:
             self._last_present_t = t
+            self._absent_since = None
             self._upright_since = (self._upright_since or t) if self._upright(f) else None
             self._hand_since = (self._hand_since or t) if f.hand_raised else None
             on_floor = (
-                self._lying(f) and f.hip_height is not None and f.hip_height < self._p("floor_height_m", 0.45)
+                self._lying(f)
+                and f.hip_height is not None
+                and f.hip_height < self._p("floor_height_m", 0.45)
+                # lying on a sofa or bed is resting, not lying on the floor (scene graph)
+                and f.support in (None, "floor", "low_object")
             )
             self._floor_since = (self._floor_since or t) if on_floor else None
         else:
             self._upright_since = self._hand_since = None
+            self._absent_since = t if self._absent_since is None else self._absent_since
 
-        if self.state == OK:
+        # Ego-motion: while the camera turns (survey sweep, head following, base rotation) image-space descent and
+        # "left the view" are produced by the robot, not the person. Real sessions: 26 of 39 impacts happened with
+        # the camera turning > 10 deg/s. Hold the impact cues until it has been still for `ego_settle_s`; then, if
+        # the person is found lying low, check at once (a fall during the motion is not missed).
+        moving = f.cam_dps is not None and f.cam_dps > self._p("ego_motion_dps", 8.0)
+        if moving:
+            self._moving_until = t + self._p("ego_settle_s", 0.8)
+        ego = t < self._moving_until
+        if ego:
+            self._hist.clear()  # descent windows must not span camera motion
+            self._last_present_t = None if not f.present else t
+        just_moved = 0.0 <= t - self._moving_until < self._p("ego_recheck_s", 3.0)
+        if self.state == OK and ego:
+            pass
+        elif (
+            self.state == OK
+            and just_moved
+            and f.present
+            and self._lying(f)
+            and (f.hip_height is None or f.hip_height < self._p("floor_height_m", 0.45))
+            and f.support in (None, "floor", "low_object")
+        ):
+            self._moving_until = -1e9
+            out = self._set(CHECK, t, "found lying on the floor after the camera moved")
+        elif self.state == OK:
             if f.present:
                 cue = self._descent(f)
                 if cue:
@@ -192,7 +226,13 @@ class FallDetector:
         elif self.state == IMPACT:
             if f.present and self._lying(f):
                 out = self._set(CHECK, t, f"{self.reason}; now lying ({f.inclination:.0f} deg)")
-            elif not f.present and t - self._impact_t >= 1.0:
+            # "not visible anymore" needs the person gone for `absent_s` in a row: one dropped pose frame after a
+            # fast sit-down made 65% of simulated sit-downs fall checks (statistical validation, Monte Carlo)
+            elif (
+                not f.present
+                and t - self._impact_t >= 1.0
+                and t - self._absent_since >= self._p("absent_s", 0.5)
+            ):
                 out = self._set(CHECK, t, f"{self.reason}; not visible anymore")
             elif t - self._impact_t > self._p("settle_s", 3.0):
                 out = self._set(OK, t, "not lying after the movement (sat down / bent over)")

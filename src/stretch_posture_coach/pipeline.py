@@ -17,15 +17,18 @@ from .alarm import Alarm
 from .assessment import Assessor
 from .biomech import Calibration, Subject, compute_metrics, gravity_from_pitch
 from .camera import Intrinsics, open_source
+from .cbf import SafeBase
 from .coach import Coach
 from .fall import ALARM, CHECK, IMPACT, OK, FallDetector, features_from, hip_height_from_depth
 from .follow import Follower, person_distance
 from .llm import OllamaClient, OllamaError
 from .logger import SessionLogger
+from .modes import POLICIES, Ev, Mode, ModeMachine
 from .pose import PoseEstimator
 from .robot import make_head, wait_for_tilt
 from .scene import SceneRecorder
 from .speech import Speaker
+from .survey import Survey
 from .world import LiveWorld
 
 log = logging.getLogger(__name__)
@@ -141,7 +144,13 @@ class Pipeline:
                 cfg["robot"], float(cfg["camera"].get("pitch_deg", 0)), base=want_follow or want_teleop
             )
         )
-        self.follower = Follower(cfg.get("follow", {}), cfg["robot"], self.head)
+        # follow mode's base steps go through the Control-Barrier-Function filter (lidar obstacles)
+        self.safe_base = SafeBase(self.head)
+        self.follower = Follower(cfg.get("follow", {}), cfg["robot"], self.safe_base)
+        self.front_pan = float(cfg.get("follow", {}).get("forward_pan_rad", 0.0))
+        self.front_tilt = float(cfg["robot"].get("front_tilt_rad", -0.15))
+        if hasattr(self.head, "look"):  # the camera always starts looking to the front
+            self.head.look(self.front_pan, self.front_tilt, 0.0)
         if want_follow and not self.follower.enabled:
             log.warning(
                 "Follow mode requested but the mobile base is not available - only the head will track."
@@ -182,7 +191,17 @@ class Pipeline:
         sessions_dir = cfg["logging"].get("sessions_dir", "sessions")
         # registered world model: lidar SLAM + head joints + floor plane -> live map, heat map, captions
         self.world = world if world is not None else LiveWorld(cfg, self.head, self.follower)
+        self.safe_base.world = self.world
         self.world.new_session(self.logger.dir if self.logger else None)
+        # who is in charge (survey / autonomous coaching / expert teleop / fall response / runstop)
+        self.fsm = ModeMachine(Mode.AUTONOMOUS)
+        self.fsm.on_change(self._on_mode)
+        self.survey = Survey(
+            cfg, self.head, self.world, say=lambda key: self.coach.announce(key, time.monotonic(), 0)
+        )
+        self._survey_start = False
+        self._survey_fresh = True
+        self._runstop = None
         self.vr = None
         if want_vr:
             from .vr import VRServer
@@ -208,7 +227,9 @@ class Pipeline:
             if want_teleop:
                 from .teleop import TeleopController
 
-                self.teleop = TeleopController(tcfg, self.head, self.world, self.vr)
+                self.teleop = TeleopController(
+                    tcfg, self.head, self.world, self.vr, allowed=lambda: self.fsm.mode == Mode.TELEOP
+                )
                 self.teleop.start()
                 if not getattr(self.head, "has_base", False):
                     log.info("Expert teleop: no mobile base/arm available (head-only or no robot)")
@@ -218,6 +239,22 @@ class Pipeline:
                         self.vr.pin,
                     )
         self.vr_control = False
+        self.voice = None
+        if self.vr is not None:
+            self.vr.status_provider = self._status_for_vr
+            if cfg.get("voice", {}).get("enabled", True):
+                from .voice import VoiceRelay
+
+                self.voice = VoiceRelay(
+                    cfg,
+                    speak=self._expert_say,
+                    llm=self.llm,
+                    notify=self.vr.voice_notify,
+                    context=lambda: self.last_assessment,
+                    log_event=self._on_event,
+                )
+                self.vr.on_voice = self.voice
+                self.voice.preload()
         self.streamer = None
         if cfg["display"].get("stream", True) if stream is None else stream:
             from .stream import FrameStreamer
@@ -243,6 +280,80 @@ class Pipeline:
         self.fps = 0.0
         self.frames = 0
         self.last_assessment = None
+        self._new_session_mode()
+
+    # ------------------------------------------------------------------ modes
+    def _new_session_mode(self) -> None:
+        """Every session starts with a 360° survey that re-calibrates the map (if there is a robot to move)."""
+        sc = self.cfg.get("survey", {})
+        if sc.get("enabled", True) and getattr(self.head, "available", False):
+            self.fsm.dispatch(Ev.NEW_SESSION, session=self.logger.dir.name if self.logger else None)
+        else:
+            log.info(
+                "360° survey skipped (%s)", "disabled" if not sc.get("enabled", True) else "no robot head"
+            )
+
+    def _on_mode(self, old: Mode, new: Mode, event: Ev, info: dict) -> None:
+        if old == Mode.SURVEY and new != Mode.SURVEY:
+            self.survey.abort()
+        if new == Mode.SURVEY:
+            self._survey_start = True  # started from step() with the frame clock
+            self._survey_fresh = event == Ev.NEW_SESSION
+        if new == Mode.TELEOP:
+            self.coach.announce("teleop_on", time.monotonic(), 0)
+        if POLICIES[new].coaching == "speak" and POLICIES[old].coaching != "speak":
+            self.coach.mute(getattr(self.coach, "_t", 0.0), 5.0)  # short grace before tips resume
+        if old == Mode.TELEOP and hasattr(self.head, "drive"):
+            self.head.drive(0.0, 0.0)  # leaving expert control: make sure the base is stopped
+        if self.logger:
+            self.logger.event(
+                {
+                    "kind": "mode",
+                    "from": old.value,
+                    "to": new.value,
+                    "event": event.value,
+                    "wall_time": time.time(),
+                    **info,
+                }
+            )
+
+    def _status_for_vr(self) -> dict:
+        return {
+            "mode": self.fsm.status(),
+            "survey": self.survey.status(),
+            "voice": None
+            if self.voice is None
+            else {"mode": self.voice.mode, "language": self.voice.language},
+        }
+
+    def _expert_say(self, text: str) -> None:
+        self.coach.last_message = text
+        self.speaker.say(text)
+
+    def _update_modes(self, ts: float) -> None:
+        rs = getattr(self.head, "runstop", None)
+        if rs is not None and rs != self._runstop:
+            self.fsm.dispatch(Ev.RUNSTOP if rs else Ev.RUNSTOP_CLEARED)
+        self._runstop = rs
+        engaged = self.vr is not None and self.teleop is not None and self.vr.teleop_engaged
+        if engaged and not self.fsm.is_(Mode.TELEOP, Mode.SAFE_STOP):
+            self.fsm.dispatch(Ev.TELEOP_ON)
+        elif not engaged and self.fsm.is_(Mode.TELEOP):
+            self.fsm.dispatch(Ev.TELEOP_OFF)
+        r = None
+        if self._survey_start and self.fsm.is_(Mode.SURVEY):
+            self._survey_start = False
+            if self.survey.paused and not self._survey_fresh:
+                r = self.survey.resume(ts)  # back from a fall check / takeover: continue, don't start over
+            else:
+                self.survey.start(ts, self.logger.dir if self.logger else None)
+            self._survey_fresh = False
+        if self.fsm.is_(Mode.SURVEY):
+            r = r or self.survey.step(ts)
+            if r == "done":
+                self.fsm.dispatch(Ev.SURVEY_DONE)
+            elif r == "failed":
+                self.fsm.dispatch(Ev.SURVEY_FAILED, error=(self.survey.result or {}).get("error"))
 
     def _on_event(self, ev: dict):
         if self.logger:
@@ -287,35 +398,46 @@ class Pipeline:
             a,
         )
         self._update_fall(frame, pose, raw, depth, intr, ts)
-        self.coach.update(a, ts)  # muted (see _update_fall) while someone is down or a fall is being handled
+        self._update_modes(ts)
+        pol = self.fsm.policy
+        self.coach.scene_text = self.world.scene_text()
+        if pol.coaching == "speak":
+            self.coach.update(a, ts)  # (muted by _update_fall while someone is down)
+        # "background" (survey, expert teleop): posture is still assessed, logged and mapped, just not spoken
         target = _torso_target(pose, self.min_vis) if a.present else None
-        forward_pan = float(self.cfg.get("follow", {}).get("forward_pan_rad", 0.0))
-        look = self.vr.look_target() if self.vr else None
+        forward_pan = self.front_pan
+        # a headset steers the head in TELEOP; outside it (AUTONOMOUS) only if vr.look_outside_teleop - otherwise a
+        # passive viewer takes the head from person tracking (Nov 22: person in view 25 % of an autonomous session)
+        look_ok = pol.head == "vr" or (pol.head == "track" and self.cfg.get("vr", {}).get("look_outside_teleop", True))
+        look = self.vr.look_target() if self.vr and look_ok else None
         if look is not None and not self.vr_control:
-            log.info("VR head control ON: the robot head follows the headset")
+            log.info("VR head control ON: the robot head starts at the front and follows the headset")
         elif look is None and self.vr_control:
-            log.info("VR head control OFF: back to tracking the person")
+            log.info("VR head control OFF")
         self.vr_control = look is not None
-        if self.vr_control:  # telepresence: the robot head looks where the VR viewer looks
+        if self.vr_control:  # telepresence: headset rotation RELATIVE to when VR started; 0, 0 = front
             yaw, pitch = look
-            self.head.look(forward_pan + yaw - wl["base"][2], pitch, ts)  # gaze heading in the map frame
-        else:
+            vc = self.cfg.get("vr", {})
+            yaw *= float(vc.get("look_yaw_sign", 1))
+            pitch *= float(vc.get("look_pitch_sign", 1))
+            self.head.look(self.front_pan + yaw, self.front_tilt + pitch, ts)
+        elif pol.head == "track":
             self.head.track(target, ts)
+        # "vr" without look control: the head holds still for the expert; "survey": survey.py drives it
         dist, src = person_distance(
             pose if a.present else None,
             depth,
             self.min_vis,
             float(self.cfg["robot"].get("vfov_deg", 69)),
         )
-        teleop = self.teleop is not None and self.teleop.active
-        if self.vr_control or self.fall.active or teleop:
-            # never drive on our own while someone is in VR, may have fallen, or an expert has the controls
+        if pol.base != "follow" or self.vr_control or self.fall.active:
+            # follow only in AUTONOMOUS, and never while someone is in VR or may have fallen
             fs = self.follower.state
             fs.distance, fs.source, fs.action = dist, src, "paused"
             fs.note = (
-                "expert teleop"
-                if teleop
-                else ("fall check / alarm" if self.fall.active else "VR head control")
+                "fall check / alarm"
+                if self.fall.active
+                else ("VR head control" if pol.base == "follow" else f"mode {self.fsm.mode.value}")
             )
         else:
             fs = self.follower.update(a.present, dist, src, target[0] if target else None, ts)
@@ -355,6 +477,8 @@ class Pipeline:
                     "runstop": getattr(h, "runstop", None),
                 },
                 "world": self.world.status(),
+                "mode": self.fsm.status(),
+                "front": [self.front_pan, self.front_tilt],
                 "teleop_state": None
                 if self.teleop is None
                 else {
@@ -380,7 +504,12 @@ class Pipeline:
                 self.coach.announce("follow_back", ts)
             elif fs.action == "blocked" and "back-up" in fs.note:
                 self.coach.announce("follow_limit", ts)
-        if fs.action in ("rotate", "approach", "back_off") and self.logger:
+        fkey = (fs.action, fs.note)
+        if (
+            fs.action in ("rotate", "approach", "back_off")
+            and self.logger
+            and fkey != getattr(self, "_last_follow_ev", None)
+        ):
             self.logger.event(
                 {
                     "kind": "follow",
@@ -391,6 +520,7 @@ class Pipeline:
                     "wall_time": time.time(),
                 }
             )
+        self._last_follow_ev = fkey  # one event per decision change, not one per frame
         if self.logger:
             self.logger.log(a, self.head.tilt, fs)
         self.last_assessment = a
@@ -520,6 +650,7 @@ class Pipeline:
             self.scene_rec.close()
         if self.logger:
             self.world.save_occupancy(self.logger.dir)
+            self.world.save_scene_graph(self.logger.dir)
         self.world.close()
         for fn in (self.speaker.close, self.head.close, self.source.close, self.estimator.close):
             try:
@@ -557,6 +688,7 @@ class Pipeline:
         self.world.new_session(self.logger.dir, old.dir)
         self.scene_rec = self._new_scene_recorder()
         log.info("Session %s ended (%s); new session %s started", old.dir.name, who, self.logger.dir.name)
+        self._new_session_mode()
         self._set_last_report(
             {"name": old.dir.name, "status": "building", "url": f"/sessions/{old.dir.name}/"}
         )
@@ -653,6 +785,9 @@ class Pipeline:
                 self.min_vis,
             )
         feats = features_from(ts, present, pose, raw, hip_h, self.min_vis)
+        if present:  # scene graph: what is under the person (sofa / bed is not the floor)
+            feats.support = (self.world.last.get("scene") or {}).get("support")
+        feats.cam_dps = self.world.last.get("cam_dps")  # the robot's own camera motion (ego-motion gate)
         change = self.fall.update(feats)
         # never give posture tips to someone who is down: while lying, during a fall check/alarm, and for a
         # quiet period after it clears (the "are you OK?" check and the alarm still speak)
@@ -670,10 +805,15 @@ class Pipeline:
 
     def _on_fall_change(self, state: str, reason: str, frame, present: bool, ts: float) -> None:
         t = self.coach.templates
+        if state in (CHECK, ALARM):  # name the place from the scene graph ("near table 3, hidden behind ...")
+            where = self.world.fall_where()
+            if where and where not in reason:
+                reason = f"{reason} ({where})"
         text = ""
         if state == IMPACT:
             log.info("fall? rapid descent: %s", reason)
         elif state == CHECK:
+            self.fsm.dispatch(Ev.FALL, state="check")
             text = t.get("fall_check", "")
             self.speaker.say(text)
             self.alarm.save_snapshot(frame, "check")
@@ -684,11 +824,13 @@ class Pipeline:
                 self.head.look(self.head.pan or 0.0, max(-1.2, self.head.tilt - 0.5), ts)
             log.warning("FALL CHECK: %s", reason)
         elif state == ALARM:
+            self.fsm.dispatch(Ev.FALL, state="alarm")
             text = t.get("fall_alarm", "")
             self.alarm.save_snapshot(frame, "alarm")
             self.alarm.start(reason)  # also sends the urgent notification
             self._fall_notified = True
         elif state == OK:
+            self.fsm.dispatch(Ev.FALL_CLEARED)
             was_alarm = self.alarm.active
             self.coach.mute(ts, float(self.cfg.get("fall", {}).get("quiet_after_s", 30)))
             self.alarm.stop(reason)

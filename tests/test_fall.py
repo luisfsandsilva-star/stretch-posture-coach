@@ -198,6 +198,7 @@ def test_pipeline_fall_end_to_end(tmp_path):
         overrides={
             "logging": {"sessions_dir": str(tmp_path / "s")},
             "analysis": {"calibration_file": str(tmp_path / "c")},
+            "survey": {"enabled": False},  # tested in test_modes.py
             "coach": {"greet": False, "persona": "norteno"},
             "alarm": {"siren": False, "repeat_s": 0.2},
             "follow": {"enabled": True},
@@ -291,6 +292,7 @@ def _pipeline(tmp_path, script, depth=2.5, **over):
     base = {
         "logging": {"sessions_dir": str(tmp_path / "s")},
         "analysis": {"calibration_file": str(tmp_path / "c")},
+        "survey": {"enabled": False},  # tested in test_modes.py
         "coach": {"greet": False, "min_interval_s": 3},
         "alarm": {"siren": False, "repeat_s": 0.2},
         "thresholds": {"hold_s": 2},
@@ -383,3 +385,12 @@ def test_alarm_test_command_sends_notification(monkeypatch):
     assert got[0][0]["Title"] == "Stretch: FALL DETECTED - no response" and got[0][0]["Priority"] == "urgent"
     r = CliRunner().invoke(app, ["alarm-test", "-s", "alarm.ntfy_topic="])
     assert r.exit_code == 1 and "ntfy_topic" in r.output
+
+
+def test_one_dropped_frame_after_a_fast_sit_is_not_a_check():
+    """Statistical validation: a single missing pose frame within 1 s of a fast sit-down used to read as
+    'not visible anymore' and raise a fall check."""
+    det = FallDetector(CFG)
+    sit = {"inclination": 10, "hip_height": 0.48, "hip_y": 0.7, "torso_len": 0.2}
+    ch = play(det, [(2, STAND), (0.4, sit), (1.0, sit), (0.1, {"present": False}), (6, sit)])
+    assert CHECK not in states(ch)
