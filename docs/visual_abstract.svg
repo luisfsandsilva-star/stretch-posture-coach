@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1080" viewBox="0 0 1280 1080" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1140" viewBox="0 0 1280 1140" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif">
   <title>Stretch Posture Coach - visual abstract</title>
   <desc>Sense with the Stretch 3 cameras and lidar, understand posture, falls and the room (lidar SLAM), act with spoken coaching, follow mode, fall alarms and control barrier functions, and share through a live web view, reports, VR telepresence with operator teleoperation and phone notifications. Bottom: examples from a real 14-minute session.</desc>
   <defs>
@@ -11,18 +11,18 @@
   </defs>
 
   <!-- background -->
-  <rect width="1280" height="1080" rx="24" fill="#f7f6f3"/>
+  <rect width="1280" height="1140" rx="24" fill="#f7f6f3"/>
 
   <!-- title -->
   <text x="48" y="66" font-size="34" font-weight="700" fill="#0b0b0b">Stretch Posture Coach</text>
-  <text x="48" y="98" font-size="17" fill="#52514e">Full-body biomechanics, spoken coaching and fall safety on a Hello Robot Stretch 3. Runs on the robot, no cloud.</text>
+  <text x="48" y="98" font-size="17" fill="#52514e">Full-body biomechanics, postural symmetry, spoken coaching and fall safety on a Hello Robot Stretch 3. Runs on the robot, no cloud.</text>
 
   <!-- ===================== column cards ===================== -->
   <g filter="url(#shadow)">
-    <rect x="40" y="130" width="280" height="560" rx="18" fill="#fff" stroke="#e4e3df"/>
-    <rect x="350" y="130" width="280" height="560" rx="18" fill="#fff" stroke="#e4e3df"/>
-    <rect x="660" y="130" width="280" height="560" rx="18" fill="#fff" stroke="#e4e3df"/>
-    <rect x="970" y="130" width="270" height="560" rx="18" fill="#fff" stroke="#e4e3df"/>
+    <rect x="40" y="130" width="280" height="620" rx="18" fill="#fff" stroke="#e4e3df"/>
+    <rect x="350" y="130" width="280" height="620" rx="18" fill="#fff" stroke="#e4e3df"/>
+    <rect x="660" y="130" width="280" height="620" rx="18" fill="#fff" stroke="#e4e3df"/>
+    <rect x="970" y="130" width="270" height="620" rx="18" fill="#fff" stroke="#e4e3df"/>
   </g>
 
   <!-- arrows between columns -->
@@ -67,7 +67,9 @@
     <text x="62" y="522" fill="#52514e">30 fps from the head camera</text>
     <text x="62" y="554"><tspan font-weight="700">Joint states</tspan></text>
     <text x="62" y="576" fill="#52514e">head pan/tilt, base odometry</text>
-    <text x="62" y="608"><tspan font-weight="700">Mic array</tspan> + speakers</text>
+    <text x="62" y="608"><tspan font-weight="700">Lidar</tspan> 360° on the base</text>
+    <text x="62" y="630" fill="#52514e">scans for SLAM and the barrier</text>
+    <text x="62" y="662"><tspan font-weight="700">Mic array</tspan> + speakers</text>
   </g>
 
   <!-- ===================== 2 UNDERSTAND: risk-colored skeleton ===================== -->
@@ -106,13 +108,15 @@
   </g>
   <g transform="translate(0,72)">
   <g font-size="14.5" fill="#2b2a28">
-    <text x="372" y="428"><tspan font-weight="700">MediaPipe</tspan> 33-point 3-D pose</text>
+    <text x="372" y="428"><tspan font-weight="700">YOLOv8-Pose</tspan> keypoints in 3-D</text>
     <text x="372" y="454"><tspan font-weight="700">Joint angles</tspan> vs gravity</text>
     <text x="372" y="480"><tspan font-weight="700">RULA / REBA</tspan> risk scores</text>
-    <text x="372" y="506"><tspan font-weight="700">L5/S1 + neck load</tspan> model</text>
-    <text x="372" y="532"><tspan font-weight="700">Fall detection</tspan> (drop + lying)</text>
-    <text x="372" y="558"><tspan font-weight="700">Lidar SLAM</tspan> + 3-D room scan</text>
-    <text x="372" y="584" fill="#52514e">360° survey at every session start</text>
+    <text x="372" y="506"><tspan font-weight="700">Left–right symmetry</tspan> + PPAS</text>
+    <text x="372" y="528" fill="#52514e">cerebral-palsy postural layer</text>
+    <text x="372" y="558"><tspan font-weight="700">L5/S1 + neck load</tspan> model</text>
+    <text x="372" y="584"><tspan font-weight="700">Fall detection</tspan> (drop + lying)</text>
+    <text x="372" y="610"><tspan font-weight="700">Lidar SLAM</tspan> + 3-D room scan</text>
+    <text x="372" y="632" fill="#52514e">360° survey at every session start</text>
   </g>
   </g>
 
@@ -140,11 +144,14 @@
   <g font-size="14.5" fill="#2b2a28">
     <text x="682" y="428"><tspan font-weight="700">Spoken coaching</tspan> from a local LLM</text>
     <text x="682" y="450" fill="#52514e">Ollama qwen2 + Piper voice</text>
-    <text x="682" y="472" fill="#52514e">English and Spanish, offline fallback</text>
-    <text x="682" y="504"><tspan font-weight="700">Follow mode</tspan>: faces you at 2–3 m</text>
-    <text x="682" y="536"><tspan font-weight="700">Fall alarm</tspan>: "are you OK?" →</text>
-    <text x="682" y="558">siren + spoken alert + phone push</text>
-    <text x="682" y="590"><tspan font-weight="700">Barrier functions</tspan> on lidar obstacles</text>
+    <text x="682" y="472" fill="#52514e">English or Spanish, offline fallback</text>
+    <text x="682" y="502"><tspan font-weight="700">Follow mode</tspan>: faces you at 2–3 m</text>
+    <text x="682" y="532"><tspan font-weight="700">Fall alarm</tspan>: "are you OK?" →</text>
+    <text x="682" y="554">siren + spoken alert + phone push</text>
+    <text x="682" y="584"><tspan font-weight="700">Barrier functions</tspan> on lidar obstacles</text>
+    <text x="682" y="606" fill="#52514e">sized to the robot's body and arm</text>
+    <text x="682" y="636"><tspan font-weight="700">Arm homing + stow</tspan></text>
+    <text x="682" y="658" fill="#52514e">only after a lidar clearance check</text>
   </g>
   </g>
 
@@ -181,12 +188,15 @@
     <text x="992" y="504" fill="#52514e">"End session" keeps it running</text>
     <text x="992" y="536"><tspan font-weight="700">VR + operator teleop</tspan> (Quest)</text>
     <text x="992" y="558" fill="#52514e">arm, base, gripper haptics, voice</text>
-    <text x="992" y="590"><tspan font-weight="700">Phone push</tspan> via ntfy</text>
+    <text x="992" y="590"><tspan font-weight="700">VR command panel</tspan></text>
+    <text x="992" y="612" fill="#52514e">position · view · PPAS · EN/ES · arm</text>
+    <text x="992" y="644"><tspan font-weight="700">Phone push</tspan> via ntfy</text>
   </g>
   </g>
 
 
   <!-- ===================== examples from a real session ===================== -->
+  <g transform="translate(0,60)">
   <g filter="url(#shadow)"><rect x="40" y="712" width="1200" height="262" rx="18" fill="#fff" stroke="#e4e3df"/></g>
   <text x="62" y="744" font-size="16" font-weight="700" fill="#0b0b0b">Example: a real 14-minute session</text>
   <text x="338" y="744" font-size="13.5" fill="#52514e">Stretch 3, 17 Nov 2026 · people removed from all views</text>
@@ -224,7 +234,8 @@
   <!-- ===================== footer ===================== -->
   <rect x="40" y="992" width="1200" height="56" rx="14" fill="#ecebe6"/>
   <text x="64" y="1026" font-size="15" fill="#2b2a28"><tspan font-weight="700">On the robot:</tspan> NUC12 i5 CPU · Python 3.11 + uv · one-command install</text>
-  <text x="640" y="1026" font-size="15" fill="#2b2a28"><tspan font-weight="700">Offline, GPU:</tspan> OneSLAM camera-only localization</text>
+  <text x="640" y="1026" font-size="15" fill="#2b2a28"><tspan font-weight="700">Offline:</tspan> MuJoCo twin · OneSLAM (GPU)</text>
   <rect x="1012" y="1006" width="214" height="30" rx="8" fill="#0b0b0b"/>
   <text x="1119" y="1026" text-anchor="middle" font-size="13.5" font-family="'JetBrains Mono', Menlo, Consolas, monospace" fill="#f7f6f3">posture-coach run</text>
+  </g>
 </svg>
