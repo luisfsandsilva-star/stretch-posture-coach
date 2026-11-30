@@ -14,6 +14,13 @@ i.e. it changes the commanded velocity *as little as possible* while guaranteein
 distance to an obstacle faster than α·h allows - it slows smoothly to a stop at the barrier, still lets you turn
 away or back off, and works for every command source (expert joysticks, follow mode, the survey spin).
 
+Footprint (``safety.footprint``): ``body`` (default) takes the circles from ``body.StretchBody``: two circles
+fitted to the real base rectangle, plus circles along the arm and gripper when they stick out, each with a height
+band. A circle c at (c_x, c_y) in the base frame moves as ċ = (v - ω c_y, ω c_x), so its row is
+2 [e_x, c_x e_y - c_y e_x]. Obstacle points may carry a height (N x 3, from the depth camera's voxel map); a point
+only constrains circles whose band contains it, and 2-D lidar points sit at the lidar height. ``legacy`` keeps the
+original two circles at x = ±l (radius r).
+
 Obstacles are re-read from every lidar scan, so people (their legs) are barriers too. Points closer than
 lidar.min_range_m are the robot itself and are ignored; the hard emergency stop in teleop.LidarGuard stays as a
 second layer.
@@ -80,12 +87,24 @@ def _solve_qp_2d(r: np.ndarray, A: np.ndarray, b: np.ndarray, eps: float = 1e-9)
 
 
 class CBFSafety:
-    def __init__(self, cfg: dict | None = None):
+    def __init__(self, cfg: dict | None = None, body=None):
         c = cfg or {}
         self.enabled = bool(c.get("enabled", True))
-        self.l = float(c.get("circle_offset_m", 0.08))
-        self.r = float(c.get("circle_radius_m", 0.21))
+        self.footprint = str(c.get("footprint", "body")).lower()
         self.margin = float(c.get("margin_m", 0.20))
+        self.joints: dict = {}  # lift / arm / wrist, updated by the world every frame (arm circles follow them)
+        if self.footprint == "legacy":
+            self.body = None
+            self.l = float(c.get("circle_offset_m", 0.08))
+            self.r = float(c.get("circle_radius_m", 0.21))
+            self.lidar_z = 0.166
+        else:
+            from .body import StretchBody
+
+            self.body = body if body is not None else StretchBody()
+            front, _ = self.body.base_circles()
+            self.l, self.r = front.x, front.r  # front circle: where the robot stops facing a wall
+            self.lidar_z = self.body.dims.lidar_z
         self.alpha = float(c.get("alpha", 1.5))
         self.w_weight = float(c.get("turn_weight", 0.15))  # λ: turning is "cheaper" to change than speed
         self.range = float(c.get("range_m", 2.5))
@@ -97,30 +116,44 @@ class CBFSafety:
     def d(self) -> float:
         return self.r + self.margin
 
+    def circles(self) -> list[tuple[float, float, float, float, float]]:
+        """(x, y, r, z_min, z_max) of every footprint circle in the base frame."""
+        if self.body is None:
+            return [(self.l, 0.0, self.r, -1e9, 1e9), (-self.l, 0.0, self.r, -1e9, 1e9)]
+        return [(c.x, c.y, c.r, c.z_min, c.z_max) for c in self.body.circles(self.joints)]
+
     def obstacles(self, pts_base: np.ndarray | None) -> np.ndarray:
-        """Lidar points (base frame) within range, thinned to one per ``cell`` (keeps the QP small)."""
+        """Obstacle points (base frame, N x 3 with height) within range, thinned to one per ``cell``."""
         if pts_base is None or not len(pts_base):
-            return np.zeros((0, 2))
-        p = pts_base[np.hypot(pts_base[:, 0], pts_base[:, 1]) < self.range]
+            return np.zeros((0, 3))
+        p = np.asarray(pts_base, float)
+        if p.shape[1] == 2:
+            p = np.column_stack([p, np.full(len(p), self.lidar_z)])
+        p = p[np.hypot(p[:, 0], p[:, 1]) < self.range]
         if not len(p):
             return p
         k = np.floor(p / self.cell).astype(np.int64)
-        _, idx = np.unique(k[:, 0] * 100003 + k[:, 1], return_index=True)
+        _, idx = np.unique(k[:, 0] * 100003 + k[:, 1] * 101 + k[:, 2], return_index=True)
         return p[idx]
 
     def constraints(self, obs: np.ndarray):
-        """(A, b, h, meta) for both circles x all obstacles, keeping the most critical ones."""
+        """(A, b, h, meta) for every footprint circle x the obstacles in its height band, most critical kept."""
         if not len(obs):
             return np.zeros((0, 2)), np.zeros(0), np.zeros(0), []
         A, b, h, meta = [], [], [], []
-        for lk in (self.l, -self.l):
-            e = np.array([lk, 0.0]) - obs  # c_k - o
-            hk = np.einsum("ij,ij->i", e, e) - self.d**2
-            a = 2.0 * np.stack([e[:, 0], lk * e[:, 1]], axis=1)  # 2 eᵀ J_k
+        for cx, cy, rk, z0, z1 in self.circles():
+            o = obs[(obs[:, 2] >= z0) & (obs[:, 2] <= z1)] if obs.shape[1] > 2 else obs
+            if not len(o):
+                continue
+            e = np.array([cx, cy]) - o[:, :2]  # c_k - o
+            hk = np.einsum("ij,ij->i", e, e) - (rk + self.margin) ** 2
+            a = 2.0 * np.stack([e[:, 0], cx * e[:, 1] - cy * e[:, 0]], axis=1)  # 2 eᵀ J_k
             A.append(a)
             b.append(-self.alpha * hk)
             h.append(hk)
-            meta += [(lk, tuple(o)) for o in obs]
+            meta += [((cx, cy), tuple(float(v) for v in oo[:2])) for oo in o]
+        if not A:
+            return np.zeros((0, 2)), np.zeros(0), np.zeros(0), []
         A, b, h = np.vstack(A), np.concatenate(b), np.concatenate(h)
         keep = np.argsort(h)[: self.max_constraints]
         return A[keep], b[keep], h[keep], [meta[i] for i in keep]
@@ -159,18 +192,25 @@ class CBFSafety:
         obs = self.obstacles(pts_base)
         gamma = float(np.clip(self.alpha * 0.33, 0.05, 1.0))
 
+        pairs = []  # (circle centre, radius, obstacles in its height band)
+        for cx, cy, rk, z0, z1 in self.circles():
+            o = obs[(obs[:, 2] >= z0) & (obs[:, 2] <= z1)] if len(obs) else obs
+            if len(o):
+                pairs.append((np.array([cx, cy]), rk + self.margin, o[:, :2]))
+
         def h_after(s):
             out = []
-            for lk in (self.l, -self.l):
+            for c0, dk, o in pairs:
                 if abs(dtheta) > 0:
-                    c = np.array([lk * math.cos(s * dtheta), lk * math.sin(s * dtheta)])
+                    a = s * dtheta
+                    c = np.array([c0[0] * math.cos(a) - c0[1] * math.sin(a), c0[0] * math.sin(a) + c0[1] * math.cos(a)])
                 else:
-                    c = np.array([lk + s * dx, 0.0])
-                e = c - obs
-                out.append(np.einsum("ij,ij->i", e, e) - self.d**2)
-            return np.concatenate(out)
+                    c = c0 + np.array([s * dx, 0.0])
+                e = c - o
+                out.append(np.einsum("ij,ij->i", e, e) - dk**2)
+            return np.concatenate(out) if out else np.zeros(0)
 
-        if not self.enabled or not len(obs):
+        if not self.enabled or not pairs:
             res = CBFResult(dx, dtheta, dx, dtheta)
             self.last = res
             return dx, dtheta, res
@@ -192,7 +232,11 @@ class CBFSafety:
         res = CBFResult(sx, st, dx, dtheta, h_min=float(h0.min()))
         if scale < 1.0:
             k = int(np.argmin(h_after(1.0) - (1 - gamma) * h0))
-            res.active = [((self.l, -self.l)[k // len(obs)], tuple(obs[k % len(obs)]))]
+            for c0, _, o in pairs:
+                if k < len(o):
+                    res.active = [(tuple(c0), tuple(float(v) for v in o[k]))]
+                    break
+                k -= len(o)
         self.last = res
         return sx, st, res
 
@@ -203,6 +247,7 @@ class CBFSafety:
         obs = self.obstacles(pts_base)
         if not len(obs):
             return []
+        obs = obs[:, :2]
         R = self.range + self.d + 0.1
         n = int(2 * R / res_m)
         img = np.zeros((n, n), np.uint8)

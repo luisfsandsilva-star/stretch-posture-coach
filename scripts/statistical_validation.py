@@ -179,7 +179,7 @@ def _cbf_trial(seed: int) -> dict:
     from stretch_posture_coach.cbf import CBFSafety
 
     rng = np.random.default_rng(seed)
-    c = CBFSafety({})
+    c = CBFSafety({"footprint": "legacy"})  # the paper's numbers: original two-circle footprint
     d0, phi = rng.uniform(0.8, 3.0), math.radians(rng.uniform(-60, 60))
     v_ref, w_ref = rng.uniform(0.1, 0.5), math.radians(rng.uniform(-10, 10))
     # world: a wall at distance d0 along direction phi, plus 0-4 random clutter posts
@@ -212,7 +212,7 @@ def _steps_trial(seed: int) -> dict:
     from stretch_posture_coach.cbf import CBFSafety, SafeBase
 
     rng = np.random.default_rng(seed)
-    c = CBFSafety({})
+    c = CBFSafety({"footprint": "legacy"})  # the paper's numbers: original two-circle footprint
     d_wall, step = rng.uniform(0.6, 2.0), rng.uniform(0.1, 0.4)
     robot = SimRobot()
 

@@ -16,7 +16,7 @@ from importlib import resources
 log = logging.getLogger(__name__)
 
 
-_HEAD_KEYS = {"pan", "tilt", "runstop", "base_x", "base_y", "base_theta"}
+_HEAD_KEYS = {"pan", "tilt", "runstop", "base_x", "base_y", "base_theta", "homed", "homing"}
 
 
 def stretch_body_available(python: str = "/usr/bin/python3") -> bool:
@@ -150,6 +150,8 @@ class StretchHead:
                 self.runstop = msg.get("runstop")
                 self.base_x, self.base_y = msg.get("base_x"), msg.get("base_y")
                 self.base_theta = msg.get("base_theta")
+                if "homed" in msg:
+                    self.homed = msg.get("homed")
                 self.joints = {k: v for k, v in msg.items() if k not in _HEAD_KEYS}
 
     def _send(self, obj: dict):

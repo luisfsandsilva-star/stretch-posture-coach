@@ -2,18 +2,30 @@
 
 ![Stretch Posture Coach: sense, understand, act, share](docs/visual_abstract.svg)
 
-Full-body biomechanical posture analysis with **MediaPipe Pose** on a **Hello Robot Stretch 3**. Stretch
-watches you with its head camera, estimates joint angles, **RULA / REBA** ergonomic risk and spinal loads
-(L5/S1 compression, neck load). When a bad posture lasts too long, it **tells you out loud** how to fix it,
-using a local LLM (**Ollama + qwen2**) and an offline neural voice (Piper, with espeak-ng as fallback).
+Full-body posture analysis on a **Hello Robot Stretch 3**. The posture backbone is the cerebral-palsy postural
+observation work (**YOLOv8-Pose** keypoints, made 3-D with the head camera's depth and measured against gravity):
+joint indicators, alignment and **left-right symmetry**, with the PPAS observation workflow for therapists. On top
+of it the robot keeps **RULA / REBA** ergonomic risk and spinal loads (L5/S1 compression, neck load). When a bad
+posture lasts too long, it **tells you out loud** how to fix it, using a local LLM (**Ollama + qwen2**) and an
+offline neural voice (Piper, with espeak-ng as fallback). Everything works in **English or Spanish** (you choose),
+every command can come from the **VR headset**, and the whole program also runs on a **MuJoCo simulation** of
+Stretch 3 with its lidar, physics and real dimensions.
+
+Análisis postural de cuerpo completo en un **Hello Robot Stretch 3**. La base es el trabajo de observación postural
+para parálisis cerebral (**YOLOv8-Pose** en 3-D con la profundidad de la cámara y referido a la gravedad):
+indicadores articulares, alineación y **simetría izquierda-derecha**, con el flujo de observación PPAS para
+terapeutas; encima se conservan **RULA / REBA** y las cargas en columna. Todo funciona en **inglés o español** (tú
+eliges), todos los comandos pueden venir del **visor de VR**, y el programa completo corre también sobre una
+**simulación en MuJoCo** del Stretch 3 con su lidar, física y dimensiones reales.
 
 Everything runs on the robot (NUC12 i5-1240P). No cloud.
 
 ```
- D435i head camera ──► MediaPipe Pose Landmarker (33 3-D landmarks, ~25 FPS)
+ D435i head camera (or MuJoCo) ──► YOLOv8-Pose (17 keypoints) + depth ──► 3-D keypoints   [MediaPipe fallback]
                               │
-             gravity from head tilt (stretch_body)
+             gravity from the registered camera (lidar SLAM + head joints + floor plane)
                               ▼
+        postural.py  CP indicators · alignment vs gravity · L-R symmetry · PPAS entry · CSV logs
         biomech.py   joint angles · L5/S1 & neck load model
         ergonomics.py RULA + REBA (worse side)
         assessment.py smoothing · static-posture timer · sustained-issue rules
@@ -115,6 +127,104 @@ Useful flags:
 
 Other commands: `posture-coach check`, `posture-coach say "hello"`, `posture-coach report [sessions/<stamp>]`,
 `posture-coach download-models --voice es_MX-claude-high`, `posture-coach init-config`.
+
+## Postural observation (cerebral palsy) · Observación postural (parálisis cerebral)
+
+Integrated from [Postural Analysis for Cerebral Palsy with Stretch 3](https://github.com/NerikA01739652/Postural-Analysis-for-Cerebral-Palsy-with-Stretch-3)
+(S. A. Mondragón Ortiz, N. Nieto Gutiérrez) as the posture backbone (`postural.py`, `pose_yolo.py`):
+
+* **Pose**: YOLOv8-Pose with the report's settings (confidence 0.10, 960 px, >= 8 keypoints at 0.5). With depth,
+  every keypoint becomes metric 3-D. The 17 keypoints fill MediaPipe's slots, so RULA/REBA, the fall detector and
+  the coach run unchanged on top. `pose.backend: mediapipe` brings MediaPipe back.
+* **Indicators**: elbow, shoulder, hip, knee per side (flexion = 180 deg minus the interior angle); trunk tilt,
+  shoulder and pelvis level, head tilt. **Alignment is measured against gravity** from the registered camera when
+  depth is available (the robot's head pitches and rolls); without depth it falls back to the image plane.
+* **Symmetry**: left-right difference per joint pair, the most asymmetric pair and the mean difference. In the
+  frontal view a left/right swap by the network is corrected (left side must appear on the image's right).
+* **PPAS**: the professional selects position (supine, prone, sitting, standing) and view (frontal, sagittal) and
+  types the four PPAS answers; the program never scores PPAS. Logs in the session folder:
+  `postural_observations.csv` (every 2 s, with RULA/REBA), `ppas.csv`, `postural_summary.csv`.
+* Not a medical device, no diagnosis, no muscle tone. Prone positions are still hard for the detector.
+
+Indicadores articulares, alineación (contra la gravedad cuando hay profundidad), simetría y registro PPAS manual;
+el programa no diagnostica ni asigna puntuaciones PPAS.
+
+### Commands from VR · Comandos desde VR
+
+All commands are buttons, in the headset and on the page (no keyboard needed). A **postural panel** floats to the
+left of your view: point at a button with either controller (or pinch with bare hands) and pull the trigger.
+
+| Button | Does |
+|---|---|
+| **EN / ES** | language of everything (screen, voice, coach, panel) |
+| **Supine / Prone / Sitting / Standing** | position being observed (resets smoothing) |
+| **Frontal / Sagittal** | view (the camera is placed physically; or drive the robot there in teleop) |
+| **Record PPAS** | four steps with big number buttons: ability 1-7, frontal 0-6, sagittal 0-6, support |
+| **Arm ready / Arm to rest** | ready pose, or the stow sequence |
+| **End session** | close the session and build the report |
+
+The panel also shows the live indicators, the largest asymmetry and how many keypoints were found. The web page
+accepts the same commands (`POST /api/command`), and the local window keeps keys as a fallback (1-4, E, R, G, L).
+
+Todos los comandos son botones en el visor (apunta con el control o pellizca y aprieta el gatillo) y en la página.
+
+## Language · Idioma
+
+`posture-coach run --lang es` (or `en`), `ui.language` in `config.yaml`, or the EN/ES button at any time.
+With `ui.language: ask` (default) the program asks once at launch: `Language / Idioma [en/es]`. The coach's
+language, the voice (`speech.voices`), the panels and the PPAS prompts follow; CSV columns stay in English so
+sessions in either language can be pooled.
+
+`--lang es` o el botón EN/ES cambian todo: pantalla, voz, coach, panel y registro PPAS.
+
+## Simulation in MuJoCo · Simulación en MuJoCo
+
+```bash
+uv sync --extra sim --extra postural
+export STRETCH_MUJOCO_MODELS=<Postural-Analysis-for-Cerebral-Palsy-with-Stretch-3>/stretch_mujoco_digital_twin/stretch_mujoco/models
+MUJOCO_GL=egl posture-coach sim --lang es --position sitting      # osmesa without a GPU; --viewer for MuJoCo's window
+```
+
+The whole program runs on Hello Robot's MuJoCo model of Stretch 3 in a furnished room (tables, desk, sofa,
+cabinet) with a **child mannequin posable as supine, prone, sitting or standing** (`--position`, `--distance`):
+
+* **Lidar**: the model's 360 rangefinders (one per degree, 0.166 m above the floor) feed the same lidar SLAM and
+  barrier filter as the RPLidar; the VR page shows the scan and the keep-out lines.
+* **Physics**: wheels, lift, telescoping arm and wrist are simulated; a robot-to-anything contact (other than the
+  wheels on the floor) is a **collision**, logged with time and place and counted in VR - the ground truth for the
+  avoidance layer.
+* **Same interfaces**: the simulated robot speaks the same commands as `robot_helper.py`, so follow mode, VR teleop
+  (arm, base, head), the survey, homing and stow all run as on the real robot. VR works the same way: open the
+  page shown at start.
+
+Todo el programa corre sobre el modelo de MuJoCo del Stretch 3, con lidar simulado, física, colisiones medidas y
+un maniquí infantil en las cuatro posiciones PPAS.
+
+## Robot dimensions and collision avoidance · Dimensiones del robot y evasión de colisiones
+
+`body.py` takes the robot's dimensions from the collision geometry of the MuJoCo model (base 0.32 x 0.34 m, mast,
+head, carriage, telescoping arm, wrist and gripper). They drive:
+
+* **the barrier footprint**: two circles fitted to the real base rectangle (the old circles at x = +/-0.08 m left
+  the rear corners 5 cm uncovered), plus circles along the **arm and gripper** whenever they stick out past the
+  base, each active only at the arm's **height**. Obstacles come from the lidar (at 17 cm) and from the voxel map
+  near the robot (with their height), so a table top the lidar passes under still stops a turn that would sweep
+  the arm into it.
+* **the VR avatar**: the boxes at their true size, following lift, arm and wrist; the footprint circles are drawn
+  on the floor (blue base, orange arm).
+
+## Arm homing and rest · Calibración del brazo y reposo
+
+At **start** (`robot.home_on_start`): head to the front; if the robot is not homed, the arm's sweep (out to full
+reach on the robot's right, at homing height) is checked in the lidar scan and the voxel map - with anything there
+homing is refused and the robot says why; otherwise it homes, then goes to the ready pose (lift first, then unfold
+the wrist where it was checked to be clear). At the **end** (`robot.stow_on_exit`, also the "Arm to rest" button):
+base stopped, arm retracted, wrist folded over the base, lift lowered to rest - stopping above anything under the
+arm - and the head to rest.
+
+Al **iniciar** revisa que el barrido del brazo esté libre antes de calibrarlo y lo lleva a su posición de inicio; al
+**terminar** retrae el brazo, dobla la muñeca sobre la base y baja el elevador a reposo, deteniéndose si hay algo
+debajo.
 
 ## Follow mode: face me and keep 2-3 m
 

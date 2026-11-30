@@ -556,6 +556,7 @@ function onText(s) {
   if (s.type === 'teleop') { S.teleop = s.state; if (s.state === 'granted') S.teleopOn = true; updateTeleopUi(s); return; }
   if (s.type === 'teleop_fb') { S.tfb = s; return hapticFeedback(s.haptics); }
   if (s.type === 'status') { S.status = s; return; }
+  if (s.type === 'command_result') { if (s.postural) { S.postural = s.postural; S.lang = s.postural.lang || S.lang; } if (!s.ok) toast(s.error || 'command failed'); return; }
   if (s.type === 'barriers') return applyBarriers(s);
   if (s.type === 'scene_graph') return applySceneGraph(s);
   if (s.type === 'voice') {
@@ -598,6 +599,9 @@ async function handleBinary(buf, type) {
     S.T = meta.T ? new THREE.Matrix4().set(...meta.T) : null;
     S.robot = meta.robot || null; S.world = meta.world || null; S.registered = meta.registered || '-';
     updateAvatar(S.robot, S.T);
+    if (meta.body) updateBody(meta.body, meta.footprint);
+    if (meta.postural) { S.postural = meta.postural; S.lang = meta.lang || S.lang; }
+    if (meta.collisions != null) S.collisions = meta.collisions;
     S.lastHud = meta.hud || {}; S.ceiling = meta.ceiling || 2.2; mapMat.uniforms.ceiling.value = S.ceiling;
     if (!S.initDone) { S.headControl = meta.head_control_default; S.initDone = true; setTimeout(setReference, 50); }
     if (meta.rtt_ms != null) S.latency = meta.rtt_ms;
@@ -765,7 +769,15 @@ function jointDist(hand, a, b) {
 const clamp1 = (x) => Math.max(-1, Math.min(1, x));
 function pollInputs(now) {
   const session = renderer.xr.getSession();
-  if (!session) return;
+  if (!session) {   // 2-D preview: a scripted stick (window.__vrStick = [fwd, turn]) for tests and recorded demos
+    const st = window.__vrStick;
+    if (st && S.teleop === 'granted' && S.teleopOn && now - lastTeleopSent > 33) {
+      lastTeleopSent = now;
+      send({ type: 'teleop', drive: st.slice(0, 2), clutch: false, precision: false, wrist: S.wrist, gripper: null,
+        hand: null, mode: 'controllers', frame: 'base' });
+    }
+    return;
+  }
   const cmd = { type: 'teleop', drive: [0, 0], clutch: false, precision: false, wrist: S.wrist, gripper: null,
     hand: null, mode: 'controllers', frame: 'base' };
   let haveRightCtl = false, ldrive = [0, 0], rdrive = [0, 0];
@@ -785,7 +797,7 @@ function pollInputs(now) {
       if (edge(5)) ySince = now;                                            // Y: tap = next camera, hold = overlays
       if (b(5) && ySince && now - ySince > 900) { setOverlay(!S.overlay); ySince = 0; }
       if (released(5) && ySince) { nextView(); ySince = 0; }
-      if (edge(0)) pttStart();                                              // trigger: push-to-talk
+      if (edge(0) && !pointing('left')) pttStart();                         // trigger: push-to-talk
       if (released(0)) pttStop();
       if (edge(3) && S.teleop === 'granted') setTeleopOn(!S.teleopOn);     // stick click
       if (b(1)) { if (!leftGripSince) leftGripSince = now; if (now - leftGripSince > 800) { ackAlarm(); leftGripSince = now + 1e9; } }
@@ -794,7 +806,7 @@ function pollInputs(now) {
       haveRightCtl = true;
       rdrive = [-(gp.axes[3] || 0), -(gp.axes[2] || 0)];                    // stick: fine drive (40 %)
       cmd.clutch = b(1);
-      cmd.precision = gp.buttons[0] && gp.buttons[0].value > 0.5;
+      cmd.precision = gp.buttons[0] && gp.buttons[0].value > 0.5 && !pointing('right');
       if (edge(4)) cmd.gripper = 'open';                                    // A
       if (edge(5)) cmd.gripper = 'close';                                   // B
       if (edge(3)) { S.wrist = !S.wrist; cmd.wrist = S.wrist; }            // stick click
@@ -1031,9 +1043,191 @@ renderer.setAnimationLoop((t) => {
   } else mapMat.uniforms.heightPx.value = renderer.domElement.height;
   if (ref.set && !birdsEye) placeStage();   // ride along with the robot
   pollInputs(now);
+  updatePointers();
   sendLook();
   animateCaptions(t);
   renderer.render(scene, camera);
+});
+
+// ------------------------------------------------------------------ robot body at its real size (from the server)
+// Boxes measured from Hello Robot's MuJoCo model (body.py) at the current lift / arm / wrist, plus the barrier
+// footprint circles: blue = base, orange = arm and gripper (they only appear when the arm sticks out).
+const bodyGroup = new THREE.Group(); avatar.add(bodyGroup);
+const bodyMeshes = new Map();
+const fpGroup = new THREE.Group(); avatar.add(fpGroup);
+let fpKey = '';
+function updateBody(shapes, footprint) {
+  aBase.visible = aMast.visible = aArm.visible = aWrist.visible = false;   // replaced by the measured body
+  for (const b of shapes) {
+    let m = bodyMeshes.get(b.name);
+    if (!m) {
+      m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
+        new THREE.MeshStandardMaterial({ color: new THREE.Color(b.color), transparent: true, opacity: 0.55, roughness: 0.7 }));
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
+        new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 }));
+      m.add(edges); bodyGroup.add(m); bodyMeshes.set(b.name, m);
+    }
+    m.position.set(b.c[0], b.c[1], b.c[2]); m.scale.set(b.s[0], b.s[1], b.s[2]); m.rotation.set(0, 0, b.yaw || 0);
+    m.visible = !(S.view === 'head' && (b.name === 'head' || b.name === 'mast'));
+  }
+  const key = JSON.stringify(footprint || []);
+  if (key === fpKey) return;
+  fpKey = key;
+  for (const c of [...fpGroup.children]) { fpGroup.remove(c); c.geometry.dispose(); c.material.dispose(); }
+  for (const [x, y, r, z0, z1] of footprint || []) {
+    const arm = z0 > 0.3, z = arm ? (z0 + z1) / 2 : 0.03, pts = [];
+    for (let i = 0; i <= 40; i++) { const a = i / 40 * 2 * Math.PI; pts.push(new THREE.Vector3(x + r * Math.cos(a), y + r * Math.sin(a), z)); }
+    fpGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineBasicMaterial({ color: arm ? 0xec835a : 0x3987e5 })));
+  }
+  footCircles.visible = false;
+}
+
+// ------------------------------------------------------------------ postural command panel (point + trigger)
+// Every command the professional needs, inside the headset: position, view, PPAS scores, language, arm, session.
+// Point at a button with either controller (or pinch with bare hands) and pull the trigger.
+const L = {
+  en: { title: 'Postural observation', position: 'Position', view: 'View', supine: 'Supine', prone: 'Prone',
+    sitting: 'Sitting', standing: 'Standing', frontal: 'Frontal', sagittal: 'Sagittal', ppas: 'Record PPAS',
+    cancel: 'Cancel', stow: 'Arm to rest', ready: 'Arm ready', end: 'End session', asym: 'Largest asymmetry',
+    ability: 'Postural ability (1-7)', fq: 'Frontal quality (0-6)', sq: 'Sagittal quality (0-6)',
+    support: 'Support', none: 'none', manual: 'manual', cushions: 'cushions', other: 'other', saved: 'PPAS saved',
+    disclaimer: 'Observation support, not a diagnosis', kp: 'keypoints', collisions: 'collisions' },
+  es: { title: 'Observación postural', position: 'Posición', view: 'Vista', supine: 'Supino', prone: 'Prono',
+    sitting: 'Sedestación', standing: 'Bipedestación', frontal: 'Frontal', sagittal: 'Sagital', ppas: 'Registrar PPAS',
+    cancel: 'Cancelar', stow: 'Brazo a reposo', ready: 'Brazo listo', end: 'Terminar sesión', asym: 'Mayor asimetría',
+    ability: 'Habilidad postural (1-7)', fq: 'Calidad frontal (0-6)', sq: 'Calidad sagital (0-6)',
+    support: 'Soporte', none: 'ninguno', manual: 'manual', cushions: 'cojines', other: 'otro', saved: 'PPAS guardado',
+    disclaimer: 'Apoyo observacional, no es diagnóstico', kp: 'puntos', collisions: 'colisiones' },
+};
+const tr = (k) => (L[S.lang] || L.en)[k] || k;
+S.lang = S.lang || 'en';
+const PPAS_STEPS = [['ability', 1, 7], ['frontal', 0, 6], ['sagittal', 0, 6], ['support', 0, 3]];
+const cmdPanel = canvasPanel(900, 1000, 0.56);
+placePanel(cmdPanel.mesh, -0.72, 1.05, -0.75);
+ui.add(cmdPanel.mesh);
+let buttons = [];          // [{x, y, w, h, action}] in canvas pixels
+let ppasLocal = null;      // {step, values}
+function command(o) { send({ type: 'command', ...o }); }
+function btn(ctx, x, y, w, h, label, action, on = false, color = '#2a78d6') {
+  ctx.fillStyle = on ? color : 'rgba(255,255,255,0.10)';
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, 14); ctx.fill();
+  ctx.fillStyle = on ? '#fff' : '#d8d8d8'; ctx.font = `${h > 60 ? 30 : 26}px system-ui`; ctx.textAlign = 'center';
+  ctx.fillText(label, x + w / 2, y + h / 2 + 10); ctx.textAlign = 'left';
+  buttons.push({ x, y, w, h, action, label });
+}
+function drawCmdPanel() {
+  const { ctx, canvas } = cmdPanel, P = S.postural || {};
+  buttons = [];
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = 'rgba(16,17,22,0.9)'; ctx.beginPath(); ctx.roundRect(0, 0, canvas.width, canvas.height, 28); ctx.fill();
+  ctx.fillStyle = '#ffd27a'; ctx.font = 'bold 36px system-ui'; ctx.fillText(tr('title').toUpperCase(), 30, 56);
+  btn(ctx, 700, 22, 80, 52, 'EN', () => command({ cmd: 'language', value: 'en' }), S.lang === 'en');
+  btn(ctx, 790, 22, 80, 52, 'ES', () => command({ cmd: 'language', value: 'es' }), S.lang === 'es');
+  let y = 100;
+  ctx.fillStyle = '#9aa0aa'; ctx.font = '26px system-ui'; ctx.fillText(tr('position'), 30, y + 4); y += 18;
+  ['supine', 'prone', 'sitting', 'standing'].forEach((p, i) => btn(ctx, 30 + i * 210, y, 200, 64, tr(p),
+    () => command({ cmd: 'position', value: p }), P.position === p));
+  y += 100; ctx.fillStyle = '#9aa0aa'; ctx.fillText(tr('view'), 30, y + 4); y += 18;
+  ['frontal', 'sagittal'].forEach((v, i) => btn(ctx, 30 + i * 420, y, 410, 64, tr(v),
+    () => command({ cmd: 'view', value: v }), P.view === v, '#c77700'));
+  y += 92;
+  // live indicators: largest asymmetry + a few values
+  const m = P.metrics || {}, lab = P.labels || {};
+  ctx.font = '26px system-ui'; ctx.fillStyle = '#c3c2b7';
+  const q = P.quality || {};
+  ctx.fillText(`${q.keypoints ?? 0}/17 ${tr('kp')} · ${P.alignment === '3d' ? '3-D / gravity' : P.alignment || '-'}${S.collisions ? ` · ${S.collisions} ${tr('collisions')}` : ''}`, 30, y + 6);
+  y += 40;
+  if (P.most_asym) { ctx.fillStyle = '#ffc800'; ctx.fillText(`${tr('asym')}: ${P.most_asym.joint} ${P.most_asym.deg.toFixed(0)}°`, 30, y); y += 38; }
+  const keys = Object.keys(m).filter((k) => !k.startsWith('asym_')).slice(0, 10);
+  ctx.font = '24px system-ui';
+  keys.forEach((k, i) => {
+    const col = i % 2, row = Math.floor(i / 2), x = 30 + col * 420, yy = y + row * 34;
+    ctx.fillStyle = '#d8d8d8'; ctx.fillText(`${lab[k] || k}`, x, yy);
+    ctx.textAlign = 'right'; ctx.fillText(`${m[k].toFixed(0)}°`, x + 380, yy); ctx.textAlign = 'left';
+  });
+  y += Math.ceil(keys.length / 2) * 34 + 20;
+  // PPAS entry: one step at a time, big number buttons
+  if (ppasLocal) {
+    const [name, lo, hi] = PPAS_STEPS[ppasLocal.step];
+    ctx.fillStyle = '#7fb2f0'; ctx.font = 'bold 28px system-ui';
+    ctx.fillText(name === 'ability' ? tr('ability') : name === 'frontal' ? tr('fq') : name === 'sagittal' ? tr('sq') : tr('support'), 30, y + 6);
+    y += 22;
+    const n = hi - lo + 1, w = Math.min(110, (840 - (n - 1) * 10) / n);
+    for (let k = lo; k <= hi; k++) {
+      const label = name === 'support' ? tr(['none', 'manual', 'cushions', 'other'][k]) : String(k);
+      const bw = name === 'support' ? 200 : w;
+      btn(ctx, 30 + (k - lo) * (bw + 10), y, bw, 76, label, () => ppasPick(k), false);
+    }
+    y += 92;
+    btn(ctx, 30, y, 200, 56, tr('cancel'), () => { ppasLocal = null; }, false);
+  } else {
+    btn(ctx, 30, y, 410, 70, tr('ppas'), () => { ppasLocal = { step: 0, values: {} }; }, true, '#19a979');
+    btn(ctx, 460, y, 200, 70, tr('ready'), () => command({ cmd: 'ready' }));
+    btn(ctx, 670, y, 200, 70, tr('stow'), () => command({ cmd: 'stow' }));
+    y += 90;
+    btn(ctx, 30, y, 410, 60, tr('end'), () => { if (!renderer.xr.isPresenting && !confirm(tr('end') + '?')) return; send({ type: 'end_session' }); }, true, '#d03b3b');
+  }
+  ctx.fillStyle = '#777'; ctx.font = '22px system-ui'; ctx.fillText(tr('disclaimer'), 30, canvas.height - 24);
+  cmdPanel.tex.needsUpdate = true;
+}
+function ppasPick(k) {
+  const [name] = PPAS_STEPS[ppasLocal.step];
+  ppasLocal.values[name] = k;
+  ppasLocal.step += 1;
+  if (ppasLocal.step >= PPAS_STEPS.length) {
+    const v = ppasLocal.values;
+    command({ cmd: 'ppas', ability: v.ability, frontal: v.frontal, sagittal: v.sagittal,
+      support: ['none', 'manual', 'cushions', 'other'][v.support] });
+    ppasLocal = null; toast(tr('saved'));
+  }
+}
+setInterval(drawCmdPanel, 250);
+// pointing: controller target rays (and hand pinch) select panel buttons
+const raycaster = new THREE.Raycaster();
+const pointers = [renderer.xr.getController(0), renderer.xr.getController(1)];
+const rayGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1)]);
+pointers.forEach((c) => {
+  const line = new THREE.Line(rayGeo, new THREE.LineBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.8 }));
+  line.scale.z = 2; line.visible = false; c.add(line); c.userData.line = line;
+  scene.add(c);
+  c.addEventListener('connected', (e) => { c.userData.side = e.data && e.data.handedness; });
+  c.addEventListener('selectstart', () => { const hit = panelHit(c); if (hit) { hit.action(); c.userData.consumed = true; } });
+  c.addEventListener('selectend', () => { c.userData.consumed = false; });
+});
+function pointing(side) {   // this hand's ray is on the panel: its trigger belongs to the panel
+  return pointers.some((c) => c.userData.side === side && (c.userData.line.visible || c.userData.consumed));
+}
+function panelHit(c) {
+  tmpM.identity().extractRotation(c.matrixWorld);
+  raycaster.ray.origin.setFromMatrixPosition(c.matrixWorld);
+  raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tmpM);
+  const h = raycaster.intersectObject(cmdPanel.mesh, false)[0];
+  if (!h || !h.uv) return null;
+  const px = h.uv.x * cmdPanel.canvas.width, py = (1 - h.uv.y) * cmdPanel.canvas.height;
+  return buttons.find((b) => px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) || null;
+}
+function updatePointers() {   // show the ray only while it points at the panel
+  for (const c of pointers) {
+    tmpM.identity().extractRotation(c.matrixWorld);
+    raycaster.ray.origin.setFromMatrixPosition(c.matrixWorld);
+    raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tmpM);
+    const h = raycaster.intersectObject(cmdPanel.mesh, false)[0];
+    c.userData.line.visible = !!h && renderer.xr.isPresenting;
+    if (h) c.userData.line.scale.z = h.distance;
+  }
+}
+// the same panel works with the mouse in the 2-D preview
+renderer.domElement.addEventListener('click', (e) => {
+  if (renderer.xr.isPresenting) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const h = raycaster.intersectObject(cmdPanel.mesh, false)[0];
+  if (!h) return;
+  const px = h.uv.x * cmdPanel.canvas.width, py = (1 - h.uv.y) * cmdPanel.canvas.height;
+  const b = buttons.find((q) => px >= q.x && px <= q.x + q.w && py >= q.y && py <= q.y + q.h);
+  if (b) b.action();
 });
 
 // ------------------------------------------------------------------ Enter VR
@@ -1059,4 +1253,6 @@ async function setupVR() {
 setOverlay(true);
 setupVR();
 connect();
-window.__vr = { S, stage, overview, camera, applyMapDelta, slotOf, setView, nextView, setReference, ref };   // debugging
+window.__vr = { S, stage, overview, camera, applyMapDelta, slotOf, setView, nextView, setReference, ref, ackAlarm,
+  panel: cmdPanel, labels: () => { drawCmdPanel(); return buttons.map((q) => q.label); },
+  rect: (label) => { drawCmdPanel(); const b = buttons.find((q) => q.label === label); return b && { x: b.x, y: b.y, w: b.w, h: b.h }; }, press: (label) => { drawCmdPanel(); const b = buttons.find((q) => q.label === label); if (b) b.action(); return !!b; } };   // debugging

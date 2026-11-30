@@ -1,3 +1,8 @@
+# Language of everything the program shows and says: en | es (also --lang, or the EN/ES button in VR / web).
+# The coach's language follows it.
+ui:
+  language: ask            # ask = ask once at launch on the terminal (English when there is no terminal)
+
 # Default configuration for stretch-posture-coach.
 # Copy to ./config.yaml (or pass --config FILE) and override only what you need;
 # user values are deep-merged on top of these defaults.
@@ -15,12 +20,27 @@ camera:
   depth: true              # RealSense depth (aligned to color) -> distance to the person for follow mode
 
 pose:
-  model: full              # lite | full | heavy  (full runs ~20-30 FPS on the NUC12 i5)
+  backend: auto            # yolo (the postural backbone: YOLOv8-Pose + depth -> 3-D keypoints) | mediapipe | auto
+                           # (auto = yolo when the 'postural' extra is installed: uv sync --extra postural)
+  yolo_weights: yolov8n-pose.pt   # in models_dir; downloaded on first use
+  yolo_conf: 0.10          # CP report: low detection threshold + 960 px + >= 8 keypoints at 0.5 confidence
+  yolo_imgsz: 960
+  yolo_min_keypoints: 8
+  yolo_device: null        # null = auto (cpu on the NUC)
+  model: full              # MediaPipe: lite | full | heavy  (full runs ~20-30 FPS on the NUC12 i5)
   models_dir: models
   min_detection_confidence: 0.5
   min_presence_confidence: 0.5
   min_tracking_confidence: 0.5
   min_visibility: 0.5      # landmarks below this visibility are ignored
+
+# Postural observation (cerebral-palsy work): indicators, symmetry, PPAS entry. The professional picks the
+# position and view and types the PPAS scores (buttons in VR / on the web page; keys 1-4, E, R, G locally).
+postural:
+  position: sitting        # supine | prone | sitting | standing
+  view: frontal            # frontal | sagittal
+  smoothing: 0.3           # EMA weight of the newest sample (reset when position or view change)
+  log: true                # postural_observations.csv, ppas.csv, postural_summary.csv in the session folder
 
 subject:
   body_mass_kg: 70.0       # used by the biomechanical load model
@@ -75,6 +95,9 @@ speech:
   enabled: true
   engine: auto             # auto | piper | espeak | print
   piper_voice: en_US-lessac-medium   # Spanish: es_MX-claude-high
+  voices:                  # used when the language is switched (ui.language / EN-ES button)
+    en: {piper: en_US-lessac-medium, espeak: en-us}
+    es: {piper: es_MX-claude-high, espeak: es-419}
   voices_dir: models/piper
   espeak_voice: en-us      # Spanish: es-419
   rate_wpm: 165
@@ -82,6 +105,8 @@ speech:
 
 robot:
   enabled: auto            # auto | true | false  (auto = only if stretch_body is importable)
+  home_on_start: true      # home the arm if needed (after checking its sweep is clear), then the ready pose
+  stow_on_exit: true       # at the end: arm in, wrist folded, lift down to rest (stopping above obstacles)
   python: /usr/bin/python3 # system python that has Hello Robot's stretch_body installed
   head_tracking: true      # keep your torso centered with the head pan/tilt
   initial_pan: null        # radians, null = leave head where it is
@@ -120,7 +145,10 @@ survey:
 # The keep-out lines (h = 0) are drawn in the VR scene.
 safety:
   enabled: true
-  circle_offset_m: 0.08    # footprint circles at +-0.08 m along the base axis ...
+  footprint: body          # body: circles from the robot's real dimensions (base rectangle + arm/gripper with
+                           # their height band) | legacy: the two circles below
+  use_map: true            # also use voxel-map points near the robot (with height): table tops for the arm
+  circle_offset_m: 0.08    # legacy footprint circles at +-0.08 m along the base axis ...
   circle_radius_m: 0.21    # ... with this radius
   margin_m: 0.20           # extra clearance to any obstacle (d = radius + margin)
   alpha: 1.5               # 1/s: how fast the robot may approach a barrier (smaller = more cautious)
@@ -339,3 +367,26 @@ logging:
   enabled: true
   sessions_dir: sessions
   log_hz: 5
+
+# Arm start / end sequences (motion.py)
+arm_motion:
+  step_timeout_s: 20
+  clearance_m: 0.10        # obstacles closer than this to the arm's sweep stop homing / lowering
+
+# MuJoCo simulation (posture-coach sim): the same program on a simulated Stretch 3 in a furnished room.
+sim:
+  model_dir: null          # folder with stretch.xml (or $STRETCH_MUJOCO_MODELS, or the stretch_mujoco package)
+  person:
+    enabled: true
+    position: sitting      # supine | prone | sitting | standing (child mannequin)
+    xy: [1.5, 0.0]         # metres, robot at the origin facing +x
+    yaw: 0.0
+  start_homed: false       # false: the robot starts stowed and not homed, like after power-on
+  camera_width: 424        # head D435i render size (rotated upright to 240 x 424)
+  camera_height: 240
+  camera_hz: 15
+  lidar_hz: 10
+  odom_scale: 1.02         # wheel-odometry bias, so lidar SLAM has something to correct
+  odom_rot_scale: 1.03
+  realtime: 1.0            # simulation speed relative to the wall clock
+  viewer: false            # open MuJoCo's viewer window as well (needs a display)

@@ -86,6 +86,7 @@ class FrameStreamer:
         self.on_ack = None  # callable(who) - "I'm OK" / acknowledge button
         self.snapshot_provider = None  # callable() -> jpeg bytes | None
         self.on_end_session = None  # callable(who) -> dict - "End session & save report" button
+        self.on_command = None  # callable(msg, who) -> dict - postural / language / PPAS buttons
         self.last_report: dict | None = None
         vr_link = (
             (
@@ -140,6 +141,15 @@ class FrameStreamer:
 
             def do_POST(self):
                 path = self.path.split("?", 1)[0]
+                if path == "/api/command" and streamer.on_command:
+                    n = int(self.headers.get("Content-Length") or 0)
+                    try:
+                        msg = json.loads(self.rfile.read(min(n, 65536)) or b"{}")
+                        out = streamer.on_command(msg, "web page")
+                    except ValueError as e:
+                        out = {"ok": False, "error": str(e)}
+                    self._send(200, "application/json", json.dumps(out).encode())
+                    return
                 if path == "/alarm/ack" and streamer.on_ack:
                     streamer.on_ack("web")
                     self._send(200, "application/json", b'{"ok":true}')

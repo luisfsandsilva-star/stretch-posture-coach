@@ -150,6 +150,12 @@ class Coach:
         self._t = 0.0  # latest timestamp seen (same clock as the frame timestamps)
 
     # ------------------------------------------------------------------ public
+    def set_language(self, language: str) -> None:
+        """'English' or 'Spanish': persona, fallback templates and the LLM prompt follow."""
+        self.c["language"] = language
+        self.persona = personas.resolve(self.c)
+        self.templates = self.persona.fallback
+
     def greet(self):
         if not (self.enabled and self.c.get("greet", True)):
             return

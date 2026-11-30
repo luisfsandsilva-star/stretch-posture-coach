@@ -1,4 +1,5 @@
-"""Main loop: camera -> MediaPipe -> biomechanics -> assessment -> coach (LLM + speech) / head tracking / UI / log."""
+"""Main loop: camera -> pose (YOLOv8-Pose backbone, or MediaPipe) -> biomechanics (RULA/REBA) + postural indicators
+and symmetry (cerebral-palsy observation layer) -> assessment -> coach (LLM + speech) / head tracking / UI / log."""
 
 from __future__ import annotations
 
@@ -56,8 +57,24 @@ def subject_from_cfg(cfg: dict) -> Subject:
     )
 
 
-def make_estimator(cfg: dict) -> PoseEstimator:
+def make_estimator(cfg: dict):
+    """``pose.backend``: yolo (the postural backbone, needs the ``postural`` extra), mediapipe, or auto."""
     p = cfg["pose"]
+    backend = str(p.get("backend", "auto")).lower()
+    if backend in ("yolo", "auto"):
+        from . import pose_yolo
+
+        if pose_yolo.available():
+            return pose_yolo.YoloPoseEstimator(
+                Path(p.get("models_dir", "models")) / p.get("yolo_weights", "yolov8n-pose.pt"),
+                float(p.get("yolo_conf", pose_yolo.DETECTION_CONFIDENCE)),
+                int(p.get("yolo_imgsz", pose_yolo.INFERENCE_SIZE)),
+                int(p.get("yolo_min_keypoints", pose_yolo.MIN_KEYPOINTS)),
+                p.get("yolo_device"),
+            )
+        if backend == "yolo":
+            raise RuntimeError("pose.backend: yolo needs ultralytics (uv sync --extra postural)")
+        log.info("ultralytics not installed: MediaPipe pose (install the 'postural' extra for YOLOv8-Pose)")
     return PoseEstimator(
         p.get("models_dir", "models"),
         p.get("model", "full"),
@@ -129,6 +146,15 @@ class Pipeline:
     ):
         self.cfg = cfg
         self.keep_servers = keep_servers
+        from .i18n import coach_language, norm_lang
+
+        ui_lang = str(cfg.get("ui", {}).get("language") or "").lower()
+        if ui_lang in ("en", "es"):  # the UI language drives the coach's language too
+            self.lang = ui_lang
+            if cfg["coach"].get("persona") != "norteno":
+                cfg["coach"]["language"] = coach_language(self.lang)
+        else:  # not chosen yet: follow the coach's language
+            self.lang = norm_lang(cfg["coach"].get("language", "en"))
         self.min_vis = float(cfg["pose"].get("min_visibility", 0.5))
         self.source = source if source is not None else open_source(cfg["camera"])
         self.estimator = estimator if estimator is not None else make_estimator(cfg)
@@ -277,10 +303,88 @@ class Pipeline:
                 srv.on_ack = self.request_fall_ack
                 srv.on_end_session = self.request_end_session
                 srv.snapshot_provider = lambda: self.alarm.snapshot
+        from .postural import PosturalSession
+
+        self.postural = PosturalSession(cfg.get("postural", {}), self.logger.dir if self.logger else None, self.lang)
+        for srv in (self.streamer, self.vr):  # every command can come from the headset or the web page
+            if srv is not None:
+                srv.on_command = self.command
+        if hasattr(self.speaker, "set_language"):
+            self.speaker.set_language(self.lang)
+        self.motion = None
+        if getattr(self.head, "has_arm", False):
+            from .motion import ArmMotion
+
+            self.motion = ArmMotion(self.head, self.world, self._say_now, self.lang, cfg.get("arm_motion", {}))
+            if cfg["robot"].get("home_on_start", True):
+                res = self.motion.startup(home=True)
+                log.info("arm startup: %s", res)
+                if self.logger:
+                    self.logger.event({"kind": "arm_startup", **res, "wall_time": time.time()})
         self.fps = 0.0
         self.frames = 0
         self.last_assessment = None
         self._new_session_mode()
+
+    # ------------------------------------------------------------------ commands (VR, web, keys)
+    def _say_now(self, text: str) -> None:
+        log.info(text)
+        self.speaker.say(text)
+
+    def set_language(self, lang: str) -> None:
+        from .i18n import coach_language, norm_lang, t
+
+        self.lang = norm_lang(lang)
+        self.cfg.setdefault("ui", {})["language"] = self.lang
+        self.coach.set_language(coach_language(self.lang))
+        if hasattr(self.speaker, "set_language"):
+            self.speaker.set_language(self.lang)
+        self.postural.lang = self.lang
+        self.alarm.templates = self.coach.templates  # fall alarm and its notifications follow the language too
+        self.alarm.spanish = self.coach.persona.spanish
+        if self.motion is not None:
+            self.motion.lang = self.lang
+        if self.voice is not None:
+            self.voice.language = self.lang
+        log.info(t("lang.switched", self.lang))
+
+    def command(self, msg: dict, who: str = "web") -> dict:
+        """One entry point for buttons in VR and on the web page (and keys in the local window):
+        {"cmd": "position", "value": "sitting"} | {"cmd": "view", "value": "sagittal"} | {"cmd": "language",
+        "value": "es"} | {"cmd": "ppas", "ability": 1-7, "frontal": 0-6, "sagittal": 0-6, "support": ...} |
+        {"cmd": "ppas_start"} | {"cmd": "ppas_digit", "value": n} | {"cmd": "ppas_cancel"} | {"cmd": "end_session"}
+        | {"cmd": "stow"} | {"cmd": "ready"}."""
+        c = str(msg.get("cmd", ""))
+        v = msg.get("value")
+        try:
+            if c == "position":
+                self.postural.set_position(str(v))
+            elif c == "view":
+                self.postural.set_view(str(v))
+            elif c == "language":
+                self.set_language(str(v))
+            elif c == "ppas":
+                self.postural.record_ppas(msg, str(msg.get("notes", "")))
+                self.postural.message = None
+            elif c == "ppas_start":
+                self.postural.ppas.start()
+            elif c == "ppas_digit":
+                self.postural.key(ord("0") + int(v))
+            elif c == "ppas_cancel":
+                self.postural.key(ord("x"))
+            elif c == "end_session":
+                return self.request_end_session(who)
+            elif c in ("stow", "ready") and self.motion is not None:
+                fn = self.motion.shutdown if c == "stow" else (lambda: self.motion.startup(home=False))
+                threading.Thread(target=fn, daemon=True, name=f"arm-{c}").start()
+            else:
+                return {"ok": False, "error": f"unknown command {c!r}"}
+        except (ValueError, KeyError, TypeError) as e:
+            return {"ok": False, "error": str(e)}
+        if self.logger:
+            self.logger.event({"kind": "command", "by": who, **{k: v for k, v in msg.items() if k != "notes"},
+                               "wall_time": time.time()})
+        return {"ok": True, "postural": self.postural.status()}
 
     # ------------------------------------------------------------------ modes
     def _new_session_mode(self) -> None:
@@ -369,6 +473,11 @@ class Pipeline:
         if who and self.logger is not None:
             self._end_session_request = None
             self._rotate_session(who)
+        if getattr(self.estimator, "wants_depth", False):  # YOLO: 3-D keypoints from the aligned depth
+            fh, fw = frame.shape[:2]
+            self.estimator.depth = getattr(self.source, "last_depth", None)
+            self.estimator.intrinsics = getattr(self.source, "intrinsics", None) or Intrinsics.from_fov(
+                fw, fh, float(self.cfg.get("vr", {}).get("fallback_hfov_deg", 60)))
         pose = self.estimator.process(frame, ts)
         raw = None
         if pose is not None:
@@ -397,6 +506,13 @@ class Pipeline:
             self.min_vis,
             a,
         )
+        # postural indicators + symmetry on top of RULA/REBA; alignment against gravity from the registered camera
+        from .postural import from_pose_result
+
+        kp = from_pose_result(pose, w_img, h_img) if pose is not None else None
+        up_cam = wl["T"][:3, :3].T @ np.array([0.0, 0.0, 1.0])
+        self.postural.update(kp, up_cam, ts, (a.rula or {}).get("score") if a.present else None,
+                             (a.reba or {}).get("score") if a.present else None)
         self._update_fall(frame, pose, raw, depth, intr, ts)
         self._update_modes(ts)
         pol = self.fsm.policy
@@ -479,6 +595,12 @@ class Pipeline:
                 "world": self.world.status(),
                 "mode": self.fsm.status(),
                 "front": [self.front_pan, self.front_tilt],
+                "postural": self.postural.status(),
+                "lang": self.lang,
+                "body": [b.to_dict() for b in self.world.cbf.body.shapes(dict(getattr(h, "joints", {}) or {}))]
+                if getattr(self.world.cbf, "body", None) is not None else None,
+                "footprint": [list(c) for c in self.world.cbf.circles()],
+                "collisions": len(getattr(getattr(h, "sim", None), "collisions", []) or []),
                 "teleop_state": None
                 if self.teleop is None
                 else {
@@ -571,8 +693,13 @@ class Pipeline:
                         self.streamer.publish(vis, self._summary(a))
                     if self.window:
                         cv2.imshow("Stretch Posture Coach", vis)
-                        if (cv2.waitKey(1) & 0xFF) in (ord("q"), 27):
+                        k = cv2.waitKey(1) & 0xFF
+                        if k in (ord("q"), 27) and not self.postural.ppas.active:
                             break
+                        if k in (ord("l"), ord("L")) and not self.postural.ppas.active:
+                            self.set_language("es" if self.lang == "en" else "en")
+                        elif k != 255:
+                            self.postural.key(k)  # desktop fallback for the VR/web buttons
                 if now - last_print > 5:
                     last_print = now
                     log.info(self._status_line(a))
@@ -623,6 +750,8 @@ class Pipeline:
             "issues": [s.detail for s in a.active],
             "last_message": self.coach.last_message,
             "follow": follow,
+            "postural": self.postural.status(),
+            "lang": self.lang,
         }
 
     def _status_line(self, a) -> str:
@@ -646,6 +775,18 @@ class Pipeline:
         self.alarm.stop("session ended")
         if self.teleop is not None:
             self.teleop.close()
+        if self.motion is not None and self.cfg["robot"].get("stow_on_exit", True):
+            try:
+                res = self.motion.shutdown()
+                log.info("arm shutdown: %s", res)
+                if self.logger:
+                    self.logger.event({"kind": "arm_shutdown", **res, "wall_time": time.time()})
+            except Exception as e:
+                log.warning("could not stow the arm: %s", e)
+        try:
+            self.postural.close()
+        except Exception as e:
+            log.debug("postural close: %s", e)
         if self.scene_rec:
             self.scene_rec.close()
         if self.logger:
@@ -686,6 +827,12 @@ class Pipeline:
         )
         self.alarm.snapshot_dir = self.logger.dir
         self.world.new_session(self.logger.dir, old.dir)
+        from .postural import PosturalSession
+
+        pos, view = self.postural.position, self.postural.view
+        self.postural.close()
+        self.postural = PosturalSession({**self.cfg.get("postural", {}), "position": pos, "view": view},
+                                        self.logger.dir, self.lang)
         self.scene_rec = self._new_scene_recorder()
         log.info("Session %s ended (%s); new session %s started", old.dir.name, who, self.logger.dir.name)
         self._new_session_mode()

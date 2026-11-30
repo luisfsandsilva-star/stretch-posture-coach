@@ -98,7 +98,7 @@ def main(src: str, dst: str) -> None:
 
     # (e) field sessions: impact rate with the camera still vs turning (exact Poisson 95% CI)
     rr = d["field"]["impact_rate"]
-    for i, (k, t, col, lab) in enumerate(((rr["imp_still"], rr["exp_still_min"], C1, "still"),
+    for i, (k, t, col, _lab) in enumerate(((rr["imp_still"], rr["exp_still_min"], C1, "still"),
                                           (rr["imp_moving"], rr["exp_moving_min"], C2, "turning > 8°/s"))):
         lo, hi = poisson_ci(k, t)
         e.bar(i, k / t, width=0.5, color=col, zorder=2)

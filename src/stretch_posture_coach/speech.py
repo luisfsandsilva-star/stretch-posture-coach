@@ -141,6 +141,7 @@ class Speaker:
     """Non-blocking speech queue. Only the newest pending message is kept."""
 
     def __init__(self, cfg: dict):
+        self.cfg = dict(cfg)
         self.enabled = bool(cfg.get("enabled", True))
         self.engine: _Engine = make_engine(cfg) if self.enabled else PrintEngine()
         self._q: queue.Queue[str | None] = queue.Queue(maxsize=1)
@@ -151,6 +152,20 @@ class Speaker:
     @property
     def busy(self) -> bool:
         return self._busy.is_set() or not self._q.empty()
+
+    def set_language(self, lang: str) -> None:
+        """Switch to the voice configured for 'en' or 'es' (speech.voices), keeping the engine type."""
+        v = (self.cfg.get("voices") or {}).get(lang)
+        if not v or not self.enabled:
+            return
+        cfg = {**self.cfg, "piper_voice": v.get("piper", self.cfg.get("piper_voice")),
+               "espeak_voice": v.get("espeak", self.cfg.get("espeak_voice"))}
+        try:
+            engine = make_engine(cfg)
+        except Exception as e:
+            log.warning("No %s voice (%s); keeping the current one", lang, e)
+            return
+        self.engine, self.cfg = engine, cfg
 
     def say(self, text: str) -> None:
         if not text:

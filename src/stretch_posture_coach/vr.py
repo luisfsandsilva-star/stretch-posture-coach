@@ -413,6 +413,7 @@ class VRServer:
         self.on_ack = None  # callable(who): a viewer acknowledged the fall alarm
         self.snapshot_provider = None  # callable() -> jpeg bytes | None
         self.on_end_session = None  # callable(who) -> dict
+        self.on_command = None  # callable(msg, who) -> dict: postural / PPAS / language buttons in the headset
         self.last_report: dict | None = None
         self._aux: list[AuxCamera] = []
         self._aux_started = False
@@ -760,7 +761,10 @@ class VRServer:
                         m = json.loads(msg)
                     except ValueError:
                         continue
-                    if m.get("type") == "end_session":
+                    if m.get("type") == "command":
+                        out = self.on_command(m, "VR viewer") if self.on_command else {"ok": False}
+                        await conn.send(json.dumps({"type": "command_result", **out}))
+                    elif m.get("type") == "end_session":
                         if self.on_end_session:
                             self.on_end_session("VR viewer")
                     elif m.get("type") == "alarm_ack":

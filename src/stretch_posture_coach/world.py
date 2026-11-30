@@ -233,7 +233,9 @@ class LiveWorld:
 
         self.loc = Localizer(lc)
         self.lidar = lidar
-        if self.lidar is None and lc.get("enabled", "auto") not in (False, "false", "off"):
+        if self.lidar is None and hasattr(head, "make_lidar") and lc.get("enabled", "auto") not in (False, "false", "off"):
+            self.lidar = head.make_lidar(on_scan=self._on_scan)  # simulator: the model's rangefinders
+        elif self.lidar is None and lc.get("enabled", "auto") not in (False, "false", "off"):
             from .lidar import open_lidar
 
             self.lidar = open_lidar(lc, on_scan=self._on_scan)
@@ -312,6 +314,9 @@ class LiveWorld:
 
     # ---------------------------------------------------------------- per frame (pipeline thread)
     def update(self, ts, frame, depth, intr, pan, tilt, pose=None, min_vis=0.5, assessment=None) -> dict:
+        if getattr(self.head, "has_arm", False):  # the barrier's arm circles follow the joints
+            self.cbf.joints = {k: v for k, v in (getattr(self.head, "joints", None) or {}).items()
+                               if k in ("lift", "arm", "wrist_yaw", "wrist_pitch", "wrist_roll")}
         base = self.base_pose()
         T = map_T_cam(base, pan or 0.0, tilt or 0.0, self.aligner)
         person = None
@@ -544,8 +549,56 @@ class LiveWorld:
             log.debug("save occupancy: %s", e)
 
     def obstacle_points(self):
-        """Latest lidar scan in the base frame (None without a lidar)."""
-        return self.loc.latest_points if self.loc.enabled else None
+        """Obstacles for the barrier filter, base frame: the latest lidar scan (at the lidar height) plus, with
+        ``safety.use_map`` (default on), the voxel map's points near the robot WITH their height, so the arm's
+        footprint circles see table tops and shelves the lidar plane passes under. None without a lidar."""
+        if not self.loc.enabled:
+            return None
+        lid = self.loc.latest_points
+        near = self.near_points_base()
+        if near is None or not len(near):
+            return lid
+        lid3 = np.column_stack([lid, np.full(len(lid), self.cbf.lidar_z)]) if lid is not None and len(lid) else \
+            np.zeros((0, 3))
+        return np.vstack([lid3, near])
+
+    def near_points_base(self, radius: float = 2.0) -> np.ndarray | None:
+        """Voxel-map points within ``radius`` of the robot, in the base frame (x, y, z), without the robot itself.
+        Cached at 2 Hz from the map; transformed with the current pose on every call."""
+        if not self.cfg.get("safety", {}).get("use_map", True):
+            return None
+        now = time.monotonic()
+        x, y, th = self.loc.pose(self.odom()) if self.loc.enabled else self.odom()
+        cache = getattr(self, "_near_cache", None)
+        if cache is None or now - cache[0] > 0.5:
+            try:
+                c, _ = self.map.snapshot()
+            except Exception:
+                c = np.zeros((0, 3))
+            if len(c):
+                d = np.hypot(c[:, 0] - x, c[:, 1] - y)
+                c = c[(d < radius + 1.0) & (c[:, 2] > 0.05) & (c[:, 2] < 2.0)]
+            cache = (now, c)
+            self._near_cache = cache
+        pts = cache[1]
+        if not len(pts):
+            return pts
+        cs, sn = math.cos(th), math.sin(th)
+        dx, dy = pts[:, 0] - x, pts[:, 1] - y
+        b = np.column_stack([cs * dx + sn * dy, -sn * dx + cs * dy, pts[:, 2]])
+        b = b[np.hypot(b[:, 0], b[:, 1]) < radius]
+        body = getattr(self.cbf, "body", None)
+        if body is not None and len(b):  # drop the robot's own arm / mast seen by the head camera
+            keep = np.ones(len(b), bool)
+            for sh in body.shapes(getattr(self.cbf, "joints", None)):
+                cx, cy, cz = sh.center
+                hx, hy, hz = (v / 2 + 0.06 for v in sh.size)
+                ca, sa = math.cos(-sh.yaw), math.sin(-sh.yaw)
+                lx = ca * (b[:, 0] - cx) - sa * (b[:, 1] - cy)
+                ly = sa * (b[:, 0] - cx) + ca * (b[:, 1] - cy)
+                keep &= ~((np.abs(lx) < hx) & (np.abs(ly) < hy) & (np.abs(b[:, 2] - cz) < hz))
+            b = b[keep]
+        return b
 
     def barrier_lines(self) -> list[dict]:
         if not self.loc.enabled:

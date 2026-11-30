@@ -23,6 +23,12 @@ dependencies = [
     "faster-whisper>=1.0",
 ]
 
+[project.optional-dependencies]
+# YOLOv8-Pose: the postural backbone of the cerebral-palsy observation work (MediaPipe stays as the fallback)
+postural = ["ultralytics>=8.3"]
+# MuJoCo simulation of Stretch 3 (posture-coach sim). 3.2.6 is the version Hello Robot's stretch.xml compiles with.
+sim = ["mujoco==3.2.6"]
+
 [project.scripts]
 posture-coach = "stretch_posture_coach.cli:main"
 

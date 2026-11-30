@@ -79,7 +79,9 @@ def test_cbf_lines_and_safe_follow_steps():
 
     safe = SafeBase(robot, W())
     safe.base_translate(0.25)  # follow wants to approach: the barrier caps the step
-    assert robot.true[0] < 0.05
+    assert robot.true[0] < 0.25
+    front = c.body.dims.base_x[1]  # the real front edge of the base
+    assert 0.55 - robot.true[0] - front >= c.margin - 0.02  # the base keeps (about) the margin
     assert safe.has_base and safe.pan == robot.pan  # everything else passes through
 
     # closed loop with discrete steps: follow keeps asking for 0.25 m toward a wall 1.2 m away
@@ -118,8 +120,10 @@ def test_survey_resets_registration_sweeps_and_checks():
         sv.start(t)
         assert len(world.map) == 0 and said == ["survey_start"]  # fresh map frame
         world.aligner.n = 2  # (floor fits come from the depth frames in the real pipeline)
-        world.map.integrate(np.random.default_rng(0).uniform(-2, 2, (3000, 3)), np.full((3000, 3), 100.0))
-        world.map.integrate(np.random.default_rng(0).uniform(-2, 2, (3000, 3)), np.full((3000, 3), 100.0))
+        cloud = np.random.default_rng(0).uniform(-2, 2, (3000, 3))
+        cloud = cloud[np.hypot(cloud[:, 0], cloud[:, 1]) > 0.8]  # a scanned room: free space around the robot
+        world.map.integrate(cloud, np.full((len(cloud), 3), 100.0))
+        world.map.integrate(cloud, np.full((len(cloud), 3), 100.0))
         time.sleep(1.0)  # some lidar scans
         r = None
         for _ in range(200):

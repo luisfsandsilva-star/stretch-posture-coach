@@ -76,13 +76,36 @@ def _localize(cfg: dict, norteno: bool = False) -> None:
             pass
 
 
-def _run_pipeline(cfg: dict, duration: float | None, report: bool) -> None:
+def _choose_language(cfg: dict, lang: str | None) -> None:
+    """--lang en|es wins; ui.language: ask -> ask once on the terminal (English if there is none)."""
+    import sys
+
+    from .i18n import coach_language, norm_lang
+
+    ui = cfg.setdefault("ui", {})
+    if lang:
+        ui["language"] = norm_lang(lang)
+    elif str(ui.get("language", "en")).lower() == "ask":
+        choice = "en"
+        if sys.stdin.isatty():
+            try:
+                choice = input("Language / Idioma [en/es] (en): ").strip() or "en"
+            except EOFError:
+                pass
+        ui["language"] = norm_lang(choice)
+    else:
+        ui["language"] = norm_lang(ui.get("language"))
+    if cfg["coach"].get("persona") != "norteno":
+        cfg["coach"]["language"] = coach_language(ui["language"])
+
+
+def _run_pipeline(cfg: dict, duration: float | None, report: bool, **pipe_kw) -> None:
     import time
 
     from .pipeline import Pipeline, _host_ip
 
     serve = bool(cfg["display"].get("serve_report", True)) and report
-    pipe = Pipeline(cfg, keep_servers=serve)
+    pipe = Pipeline(cfg, keep_servers=serve, **pipe_kw)
     session = pipe.run(duration_s=duration)
     out = None
     if session and report:
@@ -125,6 +148,7 @@ def run(
     model: str = typer.Option(None, help="Ollama model, e.g. qwen2:1.5b or qwen2:7b"),
     host: str = typer.Option(None, help="Ollama URL, e.g. http://192.168.1.20:11434 to use your laptop"),
     language: str = typer.Option(None, help="Language Stretch speaks (English, Spanish, ...)"),
+    lang: str = typer.Option(None, "--lang", help="Language of everything / idioma de todo: en | es"),
     norteno: bool = typer.Option(
         False, "--norteno", help="Spanish norteño de la sierra persona (custom model)"
     ),
@@ -167,12 +191,75 @@ def run(
     if follow:
         cfg["follow"]["enabled"] = True
         cfg["robot"]["enabled"] = True
+    _choose_language(cfg, lang or (language if language and language.lower()[:2] in ("en", "es", "sp") else None))
     _localize(cfg, norteno)
     if calibrate_first:
         from .pipeline import calibrate as do_calibrate
 
         do_calibrate(cfg)
     _run_pipeline(cfg, duration, report)
+
+
+@app.command()
+def sim(
+    config: Path = ConfigOpt,
+    sets: list[str] = SetOpt,
+    position: str = typer.Option(None, help="Child mannequin: supine | prone | sitting | standing"),
+    distance: float = typer.Option(None, help="Mannequin distance in front of the robot (m)"),
+    lang: str = typer.Option(None, "--lang", help="en | es"),
+    follow: bool = typer.Option(False, "--follow", help="Follow mode on the simulated base"),
+    viewer: bool = typer.Option(False, "--viewer", help="Also open MuJoCo's viewer window"),
+    homed: bool = typer.Option(False, "--homed", help="Start homed (skip the homing sequence)"),
+    no_llm: bool = typer.Option(False, "--no-llm", help="Use rule-based messages only"),
+    no_voice: bool = typer.Option(True, "--no-voice/--voice", help="Print instead of speaking (default)"),
+    no_vr: bool = typer.Option(False, "--no-vr", help="Disable the VR telepresence server"),
+    window: bool = typer.Option(None, "--window/--no-window", help="Force the OpenCV window on/off"),
+    duration: float = typer.Option(None, help="Stop after N seconds"),
+    report: bool = typer.Option(True, "--report/--no-report"),
+    verbose: bool = typer.Option(False, "--verbose", "-v"),
+) -> None:
+    """Run the whole coach on a simulated Stretch 3 (MuJoCo): physics, lidar, head RGB-D, a child mannequin.
+    Ejecuta el coach completo sobre un Stretch 3 simulado (MuJoCo). VR works the same: open the VR page."""
+    import os
+
+    _setup_logging(verbose)
+    cfg = _cfg(config, sets, sim__person__position=position)
+    if distance is not None:
+        cfg["sim"]["person"]["xy"] = [float(distance), 0.0]
+    sc = dict(cfg["sim"])
+    sc["viewer"] = viewer or sc.get("viewer", False)
+    sc["start_homed"] = homed or sc.get("start_homed", False)
+    if no_voice:
+        cfg["speech"]["engine"] = "print"
+    if no_llm:
+        cfg["llm"]["enabled"] = False
+    if no_vr:
+        cfg["vr"]["enabled"] = False
+    if window is not None:
+        cfg["display"]["window"] = window
+    cfg["follow"]["enabled"] = bool(follow)
+    cfg["camera"]["height_m"] = 1.322  # the model's head camera
+    cfg["lidar"]["min_range_m"] = max(float(cfg["lidar"].get("min_range_m", 0.25)), 0.3)  # mast + own gripper
+    _choose_language(cfg, lang)
+    _localize(cfg)
+    os.environ.setdefault("MUJOCO_GL", "egl" if not os.environ.get("DISPLAY") else "glfw")
+    os.environ.setdefault("PYOPENGL_PLATFORM", os.environ["MUJOCO_GL"] if os.environ["MUJOCO_GL"] != "glfw" else "")
+    from .pipeline import make_estimator
+
+    estimator = make_estimator(cfg)  # before MuJoCo: torch's lazy imports must not meet the GL context
+    from .mujoco_sim import MujocoStretchSim, SimCamera, SimStretch
+
+    s = MujocoStretchSim(sc)
+    head = SimStretch(cfg["robot"], s, base=True)
+    cam = SimCamera(s)
+    try:
+        _run_pipeline(cfg, duration, report, source=cam, estimator=estimator, head=head)
+    finally:
+        if s.collisions:
+            typer.echo(f"Simulated collisions: {len(s.collisions)} (first: {s.collisions[0]})")
+        else:
+            typer.echo("Simulated collisions: none")
+        s.close()
 
 
 @app.command()

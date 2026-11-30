@@ -18,6 +18,8 @@ Protocol (JSON lines).
                                                      absolute targets, any subset (teleop)
           {"cmd": "gripper", "pos": pct}             stretch_gripper position (about -100 closed .. 100 open)
           {"cmd": "hold"}                            stop the base, freeze arm/lift/wrist where they are
+          {"cmd": "home"}                            stretch_body's robot.home() (lift, arm out and in, wrist,
+                                                     gripper) on a thread; status keeps flowing ("homing": true)
           {"cmd": "quit"}
   stdout: {"ready": true, "base": bool, "arm": bool, "homed": bool, "joints": [...]} once,
           then status at ~15 Hz: {"pan", "tilt", "runstop", "base_x", ..., "lift", "arm", "wrist_yaw", ...,
@@ -142,6 +144,18 @@ class WholeRobot:
         self._joint_targets = {}
         self._joint_pushed = 0.0
 
+    homing = False
+
+    def home(self):
+        """Run stretch_body's homing (the caller checked that the arm's sweep is clear)."""
+        self.homing = True
+        try:
+            self.robot.home()
+        except Exception as e:
+            emit({"warning": "homing failed: %s" % e})
+        finally:
+            self.homing = False
+
     def homed(self):
         for name in ("is_homed", "is_calibrated"):
             fn = getattr(self.robot, name, None)
@@ -249,6 +263,8 @@ class WholeRobot:
         self.robot.push_command()
 
     def tick(self, now):
+        if self.homing:  # stretch_body owns the joints while it homes
+            return
         """Watchdog + rate-limited joint pushes (called every loop)."""
         if self._driving and now - self._drive_t > DRIVE_TIMEOUT_S:
             self.robot.base.set_velocity(0.0, 0.0)
@@ -350,10 +366,18 @@ def main():
                         dev.gripper(msg["pos"])
                 elif dev.has_base and cmd == "hold":
                     dev.hold()
+                elif dev.has_base and cmd == "home" and not getattr(dev, "homing", False):
+                    if dev.runstop():
+                        emit({"warning": "runstop active, homing ignored"})
+                    else:
+                        threading.Thread(target=dev.home, daemon=True).start()
             dev.tick(now)
             if now - last_status > 0.066:
                 out = dev.status()
                 out["runstop"] = dev.runstop()
+                if dev.has_base:
+                    out["homed"] = dev.homed()
+                    out["homing"] = getattr(dev, "homing", False)
                 emit(out)
                 last_status = now
     finally:
