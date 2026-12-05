@@ -153,7 +153,7 @@ def test_vr_websocket_protocol(vr):
                     if isinstance(msg, str):  # alarm-state text message
                         continue
                     break
-                except TimeoutError:
+                except asyncio.TimeoutError:
                     continue
             t, meta, rest = unpack(msg)
             assert t == T_RGBD
@@ -255,7 +255,7 @@ def test_vr_flow_control_bounds_latency(vr):
                 return n
             try:
                 m = await asyncio.wait_for(ws.recv(), remaining)
-            except TimeoutError:
+            except asyncio.TimeoutError:
                 return n
             if isinstance(m, bytes):
                 n += 1

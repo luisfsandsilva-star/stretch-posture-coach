@@ -28,7 +28,7 @@ docker run --rm -it --network=host -v "$PWD":/ws posture-coach-ros:humble bash
 # inside:
 uv pip install --python /opt/venv/bin/python --no-deps -e .   # the app, editable
 python docker/spike_imports.py                                 # environment check
-python -m pytest -q
+python -m pytest -q -p no:launch_testing -p no:launch_ros      # see "Python environment"
 ```
 
 Or open the folder in VS Code and "Reopen in Container" (`.devcontainer/devcontainer.json`).
@@ -45,6 +45,19 @@ venv on the system Python 3.10 that also sees `/opt/ros` (`--system-site-package
 `docker/spike_imports.py` checks that this works in one process: it imports rclpy, tf2_ros, OpenCV, MediaPipe,
 Ultralytics, faster-whisper, pyrealsense2, Piper and MuJoCo together, renders with MuJoCo, and round-trips ROS
 messages with numpy-backed fields.
+
+**Result (checked on the dev image):** the single-process design works. In one Python 3.10 process with numpy
+1.26.4: OpenCV 4.11, MediaPipe 1.3 (tasks API), Ultralytics 8.4, torch CPU, faster-whisper 1.2, pyrealsense2,
+Piper, MuJoCo 3.2 (OSMesa offscreen render), rclpy and tf2_ros all import, and CameraInfo / Image / LaserScan
+round-trip with numpy fields. The app's test suite passes on Python 3.10 as well. So the app imports `rclpy`
+directly; no bridge process is needed.
+
+Two things to know:
+- ROS installs pytest plugins (`launch_testing`, `launch_ros`) written for the older system pytest. They break the
+  venv's pytest at startup, so the app's tests run with `-p no:launch_testing -p no:launch_ros`. ROS packages are
+  tested with `colcon test`, which uses the system pytest.
+- Code must stay valid on Python 3.10 (the floor in `pyproject.toml`): for example `asyncio.TimeoutError` is not
+  the builtin `TimeoutError` before 3.11.
 
 **Fallback** if that ever fails: the app stays on its own Python/numpy, and `posture_coach_ros` runs as a separate
 bridge process on the system Python 3.10 (the same pattern as today's `robot_helper.py`).

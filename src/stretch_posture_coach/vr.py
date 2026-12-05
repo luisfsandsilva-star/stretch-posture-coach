@@ -945,7 +945,7 @@ class VRServer:
             while True:
                 try:  # wake up for new frames, and at least 10x/s for map / lidar / overlay updates
                     await asyncio.wait_for(client.event.wait(), 0.1)
-                except TimeoutError:
+                except asyncio.TimeoutError:  # not the builtin TimeoutError before Python 3.11
                     pass
                 client.event.clear()
                 if client.sent.get("state") != self._state:

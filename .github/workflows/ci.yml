@@ -51,4 +51,4 @@ jobs:
         run: >
           docker run --rm -v "$PWD":/ws posture-coach-ros:humble bash -c
           "source /opt/ros/humble/setup.bash && uv pip install --python /opt/venv/bin/python --no-deps -e . -q
-          && python -m pytest -q -p no:cacheprovider"
+          && python -m pytest -q -p no:cacheprovider -p no:launch_testing -p no:launch_ros"

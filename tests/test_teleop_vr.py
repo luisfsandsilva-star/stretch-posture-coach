@@ -143,7 +143,7 @@ def test_vr_streams_registered_world(tmp_path):
                 k += 1
                 try:
                     m = await asyncio.wait_for(ws.recv(), 0.25)
-                except TimeoutError:
+                except asyncio.TimeoutError:
                     continue
                 if isinstance(m, str):
                     j = json.loads(m)
