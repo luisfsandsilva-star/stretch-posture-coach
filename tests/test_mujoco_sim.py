@@ -140,6 +140,97 @@ def test_homing_is_refused_with_the_desk_in_the_arm_sweep():
         s.close()
 
 
+# ---------------------------------------------------------------------------------------- fail closed (P1)
+def _teleop_rig(s):
+    """The real LiveWorld fed by the simulator's lidar, and the expert teleop controller on SimStretch."""
+    from stretch_posture_coach.config import load_config
+    from stretch_posture_coach.teleop import TeleopController
+    from stretch_posture_coach.world import LiveWorld
+
+    cfg = load_config(overrides={"scene_graph": {"enabled": False}})
+    robot = mujoco_sim.SimStretch({}, s)
+    world = LiveWorld(cfg, head=robot)
+    tc = TeleopController(cfg["teleop"], robot, world=world, server=None)
+    t0 = time.monotonic()
+    while not world.lidar_ok and time.monotonic() - t0 < 5:
+        time.sleep(0.05)
+    assert world.lidar_ok
+    return robot, world, tc
+
+
+def _drive_for(tc, seconds, make_cmd):
+    t_end = time.monotonic() + seconds
+    st = None
+    while time.monotonic() < t_end:
+        now = time.monotonic()
+        st = tc.step(make_cmd(now), now)
+        time.sleep(0.05)
+    return st
+
+
+def _travel(a, b):
+    return math.hypot(b[0] - a[0], b[1] - a[1])
+
+
+def test_base_stops_when_the_lidar_dies_mid_drive(sim):
+    """Teleop drives forward; the lidar stops sending scans: within max_scan_age_s + the driver watchdog the base
+    stops, and it stays stopped while the expert keeps pushing the stick."""
+    from stretch_posture_coach.teleop import TeleopCommand
+
+    robot, world, tc = _teleop_rig(sim)
+    try:
+        p0 = sim.base_pose()
+        _drive_for(tc, 1.5, lambda now: TeleopCommand(t=now, drive=(1.0, 0.0)))
+        p1 = sim.base_pose()
+        assert _travel(p0, p1) > 0.05  # it was driving
+        world.lidar.close()  # the lidar dies (USB unplugged, reader thread gone)
+        _drive_for(tc, 1.0, lambda now: TeleopCommand(t=now, drive=(1.0, 0.0)))  # stale age + watchdog
+        p2 = sim.base_pose()
+        st = _drive_for(tc, 2.0, lambda now: TeleopCommand(t=now, drive=(1.0, 0.0)))
+        p3 = sim.base_pose()
+        assert not world.lidar_ok and "no lidar" in st["note"] and st["v"] == 0.0
+        assert _travel(p2, p3) < 0.01
+        assert not sim.collisions
+    finally:
+        world.close()
+        robot.close()
+
+
+def test_nan_from_the_headset_gives_no_motion(sim):
+    from stretch_posture_coach.teleop import TeleopCommand
+
+    robot, world, tc = _teleop_rig(sim)
+    try:
+        p0 = sim.base_pose()
+        msg = {"drive": [float("nan"), float("inf")], "hand": {"p": [0.1, float("nan"), 0.2]}}
+        st = _drive_for(tc, 1.5, lambda now: TeleopCommand.from_msg(msg, now))
+        assert st["v"] == 0.0 and st["w"] == 0.0
+        assert _travel(p0, sim.base_pose()) < 0.01
+    finally:
+        world.close()
+        robot.close()
+
+
+def test_cancel_motion_stops_a_base_step_mid_way(sim):
+    """What the pipeline does on a fall / runstop: a long follow step in progress stops now, not at its goal."""
+    robot = mujoco_sim.SimStretch({}, sim)
+    try:
+        p0 = sim.base_pose()
+        robot.base_translate(0.5)
+        t0 = time.monotonic()
+        while _travel(p0, sim.base_pose()) < 0.05 and time.monotonic() - t0 < 10:
+            time.sleep(0.02)
+        robot.cancel_motion()
+        time.sleep(0.3)
+        p1 = sim.base_pose()
+        time.sleep(1.5)
+        p2 = sim.base_pose()
+        assert _travel(p1, p2) < 0.01  # stopped
+        assert _travel(p0, p2) < 0.25  # well short of the 0.5 m goal
+    finally:
+        robot.close()
+
+
 def test_mannequin_positions_compile():
     for pos in ("supine", "prone", "sitting", "standing"):
         m = mujoco_sim.load_model(mujoco_sim.find_models({}), {"position": pos, "xy": (1.5, 0.0)})
