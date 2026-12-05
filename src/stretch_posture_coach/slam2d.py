@@ -210,7 +210,21 @@ class Localizer:
         self.update_rot = math.radians(float(c.get("map_update_deg", 5.0)))
         self._last_map_pose = None
         self.latest_points: np.ndarray = np.zeros((0, 2))  # last scan, base frame
-        self.enabled = False
+        self.enabled = (
+            False  # a lidar has delivered scans (the map frame exists); see ``fresh`` for "still alive"
+        )
+        self.last_rx = -math.inf  # monotonic time of the last scan received (any number of points)
+
+    def scan_age(self, now: float | None = None) -> float:
+        """Seconds since the last scan arrived (inf before the first one). Scan times are ``time.monotonic()``."""
+        import time
+
+        return (time.monotonic() if now is None else now) - self.last_rx
+
+    def fresh(self, max_age: float, now: float | None = None) -> bool:
+        """True while scans keep arriving. A lidar that stopped (USB unplugged, reader thread died) goes stale
+        and everything that relies on its obstacles must stop."""
+        return self.enabled and self.scan_age(now) <= max_age
 
     def scan_points(self, scan) -> np.ndarray:
         from .lidar import to_base
@@ -221,6 +235,7 @@ class Localizer:
         """Process one revolution. ``odom`` = wheel odometry (x, y, theta) at about the scan time, or None."""
         pts = self.scan_points(scan)
         self.enabled = True
+        self.last_rx = float(scan.t)
         with self.lock:
             st = self.st
             if st.odom_at_scan is not None and odom is not None:
@@ -268,8 +283,10 @@ class Localizer:
 
     def status(self) -> dict:
         st = self.st
+        age = self.scan_age()
         return {
             "enabled": self.enabled,
+            "scan_age_s": round(age, 2) if math.isfinite(age) else None,
             "matched": st.matched,
             "rejected": st.rejected,
             "score": round(st.score, 2),

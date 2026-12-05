@@ -30,6 +30,7 @@ This file must only use the standard library + stretch_body (it is NOT run insid
 """
 
 import json
+import math
 import sys
 import threading
 import time
@@ -67,6 +68,11 @@ def emit(obj):
 
 
 def clamp(x, lo, hi):
+    """Clamp a command value. NaN / infinity are rejected (ValueError): min/max would let NaN through to the
+    motors, and the command loop turns the error into a warning (and a stop, for drive commands)."""
+    x = float(x)
+    if not math.isfinite(x):
+        raise ValueError("non-finite value %r" % (x,))
     return min(max(x, lo), hi)
 
 
@@ -232,9 +238,14 @@ class WholeRobot:
     def joints(self, msg):
         if not self.has_arm:
             return
+        new = {}
         for k in ("lift", "arm", "wrist_yaw", "wrist_pitch", "wrist_roll"):
             if msg.get(k) is not None:
-                self._joint_targets[k] = float(msg[k])
+                x = float(msg[k])
+                if not math.isfinite(x):
+                    raise ValueError("non-finite %s target" % k)
+                new[k] = x
+        self._joint_targets.update(new)  # all or nothing: one bad value rejects the whole message
 
     def gripper(self, pct):
         if "stretch_gripper" not in self.eoa_joints:
@@ -337,40 +348,12 @@ def main():
                 cmd = msg.get("cmd")
                 if cmd == "quit":
                     break
-                if cmd in ("move_by", "move_to"):
-                    st = dev.status()
-                    if cmd == "move_by":
-                        if msg.get("pan"):
-                            head.move_to("head_pan", clamp(st["pan"] + float(msg["pan"]), *PAN_LIM))
-                        if msg.get("tilt"):
-                            head.move_to("head_tilt", clamp(st["tilt"] + float(msg["tilt"]), *TILT_LIM))
-                    else:
-                        if msg.get("pan") is not None:
-                            head.move_to("head_pan", clamp(float(msg["pan"]), *PAN_LIM))
-                        if msg.get("tilt") is not None:
-                            head.move_to("head_tilt", clamp(float(msg["tilt"]), *TILT_LIM))
-                elif dev.has_base and cmd in ("base", "drive", "joints", "gripper"):
-                    if dev.runstop():
-                        if cmd != "drive" or msg.get("v") or msg.get("w"):
-                            emit({"warning": "runstop active, %s command ignored" % cmd})
-                    elif cmd == "base":
-                        if msg.get("rotate"):
-                            dev.rotate(msg["rotate"])
-                        elif msg.get("translate"):
-                            dev.translate(msg["translate"])
-                    elif cmd == "drive":
-                        dev.drive(msg.get("v", 0.0), msg.get("w", 0.0), now)
-                    elif cmd == "joints":
-                        dev.joints(msg)
-                    elif cmd == "gripper" and msg.get("pos") is not None:
-                        dev.gripper(msg["pos"])
-                elif dev.has_base and cmd == "hold":
-                    dev.hold()
-                elif dev.has_base and cmd == "home" and not getattr(dev, "homing", False):
-                    if dev.runstop():
-                        emit({"warning": "runstop active, homing ignored"})
-                    else:
-                        threading.Thread(target=dev.home, daemon=True).start()
+                try:
+                    handle(dev, head, msg, cmd, now)
+                except (ValueError, TypeError, KeyError) as e:  # bad values never reach the motors
+                    emit({"warning": "%s command rejected: %s" % (cmd, e)})
+                    if cmd == "drive" and dev.has_base:
+                        dev.drive(0.0, 0.0, now)
             dev.tick(now)
             if now - last_status > 0.066:
                 out = dev.status()
@@ -386,6 +369,45 @@ def main():
         except Exception:
             pass
     return 0
+
+
+def handle(dev, head, msg, cmd, now):
+    """Execute one command. Values are validated by ``clamp`` / ``joints`` (ValueError / TypeError on bad
+    values) before anything is sent to a motor."""
+    if cmd in ("move_by", "move_to"):
+        st = dev.status()
+        if cmd == "move_by":
+            if msg.get("pan"):
+                head.move_to("head_pan", clamp(st["pan"] + float(msg["pan"]), *PAN_LIM))
+            if msg.get("tilt"):
+                head.move_to("head_tilt", clamp(st["tilt"] + float(msg["tilt"]), *TILT_LIM))
+        else:
+            if msg.get("pan") is not None:
+                head.move_to("head_pan", clamp(msg["pan"], *PAN_LIM))
+            if msg.get("tilt") is not None:
+                head.move_to("head_tilt", clamp(msg["tilt"], *TILT_LIM))
+    elif dev.has_base and cmd in ("base", "drive", "joints", "gripper"):
+        if dev.runstop():
+            if cmd != "drive" or msg.get("v") or msg.get("w"):
+                emit({"warning": "runstop active, %s command ignored" % cmd})
+        elif cmd == "base":
+            if msg.get("rotate"):
+                dev.rotate(msg["rotate"])
+            elif msg.get("translate"):
+                dev.translate(msg["translate"])
+        elif cmd == "drive":
+            dev.drive(msg.get("v", 0.0), msg.get("w", 0.0), now)
+        elif cmd == "joints":
+            dev.joints(msg)
+        elif cmd == "gripper" and msg.get("pos") is not None:
+            dev.gripper(msg["pos"])
+    elif dev.has_base and cmd == "hold":
+        dev.hold()
+    elif dev.has_base and cmd == "home" and not getattr(dev, "homing", False):
+        if dev.runstop():
+            emit({"warning": "runstop active, homing ignored"})
+        else:
+            threading.Thread(target=dev.home, daemon=True).start()
 
 
 if __name__ == "__main__":

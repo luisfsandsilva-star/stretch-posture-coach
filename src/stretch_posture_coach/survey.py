@@ -106,15 +106,17 @@ class Survey:
                     _, step, res = self.world.cbf.limit_step(0.0, self.spin_step, pts, dt=self.spin_dwell)
                     if step < 0.9 * self.spin_step:
                         log.warning(
-                            "SURVEY: base spin stopped by a barrier (h_min %s) after %.0f°",
-                            None if res.h_min is None else round(res.h_min, 2),
+                            "SURVEY: base spin stopped (%s) after %.0f°",
+                            res.reason
+                            or f"barrier, h_min {None if res.h_min is None else round(res.h_min, 2)}",
                             math.degrees(self.spun),
                         )
                         self._next("front", now)
                         self.head.look(self.front_pan, self.front_tilt, now)
                     else:
-                        self.head.base_rotate(self.spin_step, compensate_head=False)
-                        self.spun += self.spin_step
+                        # turn only what the barriers allowed (it may be a little less than a full step)
+                        self.head.base_rotate(step, compensate_head=False)
+                        self.spun += step
                         self.i += 1
         elif self.phase == "front":
             if dt >= 1.0:
@@ -126,11 +128,13 @@ class Survey:
             return False
         if not getattr(self.head, "has_base", False):
             return False
+        pts = self.world.obstacle_points()  # never spin without obstacle data (no lidar / it stopped)
+        if pts is None:
+            log.warning("SURVEY: no lidar data - base spin skipped")
+            return False
         if self.spin == "true":
             return True
-        pts = self.world.obstacle_points()  # auto: only with a lidar, and only if the first step is clear
-        if pts is None:
-            return False
+        # auto: only if the first step is clear
         _, step, _ = self.world.cbf.limit_step(0.0, self.spin_step, pts, dt=self.spin_dwell)
         return step >= 0.9 * self.spin_step
 

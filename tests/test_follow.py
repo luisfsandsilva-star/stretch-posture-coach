@@ -144,10 +144,7 @@ def test_distance_from_depth_and_fallback():
     assert person_distance(None, depth) == (None, "none")
 
 
-def test_pipeline_follow_end_to_end(tmp_path):
-    """Person stands 3.8 m away (depth) -> Stretch steps closer, logs follow events, says nothing odd."""
-    import json
-
+def _follow_pipeline(tmp_path, lidar: bool):
     from test_pipeline import FakeEstimator, FakeLLM, FakeSource, FakeSpeaker
 
     from stretch_posture_coach.pipeline import Pipeline
@@ -176,7 +173,22 @@ def test_pipeline_follow_end_to_end(tmp_path):
         stream=False,
         vr=False,
     )
-    session = p.run()
+    if lidar:  # a fresh scan that sees nothing nearby
+        p.world.obstacle_points = lambda: np.zeros((0, 3))
+    return p.run(), head
+
+
+def test_pipeline_follow_without_lidar_does_not_move(tmp_path):
+    """Fail closed: no obstacle data -> follow mode never steps the base."""
+    _, head = _follow_pipeline(tmp_path, lidar=False)
+    assert not head.translations and not head.rotations
+
+
+def test_pipeline_follow_end_to_end(tmp_path):
+    """Person stands 3.8 m away (depth) -> Stretch steps closer, logs follow events, says nothing odd."""
+    import json
+
+    session, head = _follow_pipeline(tmp_path, lidar=True)
     assert head.translations and all(0 < t <= 0.15 for t in head.translations)
     events = [json.loads(x) for x in (session / "events.jsonl").read_text(encoding="utf-8").splitlines()]
     assert any(e["kind"] == "follow" and e["action"] == "approach" for e in events)
@@ -202,7 +214,7 @@ def test_pipeline_follow_backoff_announces_in_norteno(tmp_path):
     src.last_depth = np.full((640, 480), 1.6, np.float32)
     head = FakeHead()
     speaker = FakeSpeaker()
-    Pipeline(
+    p = Pipeline(
         cfg,
         source=src,
         estimator=FakeEstimator(src),
@@ -213,7 +225,9 @@ def test_pipeline_follow_backoff_announces_in_norteno(tmp_path):
         stream=False,
         vr=False,
         log_session=False,
-    ).run()
+    )
+    p.world.obstacle_points = lambda: np.zeros((0, 3))  # fresh lidar, nothing nearby
+    p.run()
     assert head.translations and head.translations[0] < 0
     assert speaker.said and "pa'trás" in speaker.said[0]
 

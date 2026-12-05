@@ -47,7 +47,8 @@ class CBFResult:
         default_factory=list
     )  # [(circle_x, obstacle_xy)] constraints that changed the command
     h_min: float | None = None  # smallest barrier value (m²); < 0 = inside the margin
-    feasible: bool = True
+    feasible: bool = True  # False: the command was replaced by a stop (see ``reason``)
+    reason: str = ""
 
     @property
     def modified(self) -> bool:
@@ -149,7 +150,10 @@ class CBFSafety:
             hk = np.einsum("ij,ij->i", e, e) - (rk + self.margin) ** 2
             a = 2.0 * np.stack([e[:, 0], cx * e[:, 1] - cy * e[:, 0]], axis=1)  # 2 eᵀ J_k
             A.append(a)
-            b.append(-self.alpha * hk)
+            # Inside the margin (h < 0) the condition becomes "don't get any closer" (ḣ ≥ 0) instead of
+            # ḣ ≥ -α·h > 0, which would REQUIRE motion away from the obstacle: the filter must never move the
+            # robot on its own. Standing still is then always allowed.
+            b.append(-self.alpha * np.maximum(hk, 0.0))
             h.append(hk)
             meta += [((cx, cy), tuple(float(v) for v in oo[:2])) for oo in o]
         if not A:
@@ -158,11 +162,33 @@ class CBFSafety:
         keep = np.argsort(h)[: self.max_constraints]
         return A[keep], b[keep], h[keep], [meta[i] for i in keep]
 
-    def filter(self, v_ref: float, w_ref: float, pts_base: np.ndarray | None) -> CBFResult:
+    def _stop(self, v_ref: float, w_ref: float, reason: str) -> CBFResult:
+        res = CBFResult(0.0, 0.0, v_ref, w_ref, feasible=False, reason=reason)
+        self.last = res
+        return res
+
+    def filter(
+        self,
+        v_ref: float,
+        w_ref: float,
+        pts_base: np.ndarray | None,
+        v_max: float | None = None,
+        w_max: float | None = None,
+    ) -> CBFResult:
+        """Safe velocity closest to (v_ref, w_ref). FAILS CLOSED: a non-finite command, no obstacle data
+        (``pts_base is None``, e.g. no lidar or a stale scan) or an infeasible problem gives (0, 0).
+
+        The result never goes faster than asked and never reverses the requested direction of travel:
+        |v| <= |v_ref| with the same sign, |w| <= ``w_max`` (default |w_ref|). If clamping breaks a barrier
+        condition, the command is scaled down toward zero (zero always satisfies them)."""
+        if not (math.isfinite(v_ref) and math.isfinite(w_ref)):
+            return self._stop(0.0, 0.0, "non-finite command")
         if not self.enabled:
             res = CBFResult(v_ref, w_ref, v_ref, w_ref)
             self.last = res
             return res
+        if pts_base is None:
+            return self._stop(v_ref, w_ref, "no obstacle data")
         obs = self.obstacles(pts_base)
         A, b, h, meta = self.constraints(obs)
         s = math.sqrt(self.w_weight)
@@ -172,7 +198,25 @@ class CBFSafety:
             A2[:, 1] /= s
         u2, feas = _solve_qp_2d(np.array([v_ref, s * w_ref]), A2, b)
         v, w = float(u2[0]), float(u2[1] / s)
-        res = CBFResult(v, w, v_ref, w_ref, h_min=float(h.min()) if len(h) else None, feasible=feas)
+        h_min = float(h.min()) if len(h) else None
+        if not feas or not (math.isfinite(v) and math.isfinite(w)):
+            res = self._stop(v_ref, w_ref, "no safe command")
+            res.h_min = h_min
+            return res
+        # never faster than asked, never the other way, bounded turn rate
+        v = min(max(v, min(0.0, v_ref)), max(0.0, v_ref))
+        wm = abs(w_ref) if w_max is None else abs(float(w_max))
+        w = min(max(w, -wm), wm)
+        if v_max is not None:
+            v = min(max(v, -abs(float(v_max))), abs(float(v_max)))
+        if len(A):
+            u = np.array([v, w])
+            Au = A @ u
+            low = Au < b - 1e-9
+            if low.any():  # clamping broke a constraint: scale toward 0, where all of them hold (b <= 0)
+                k = float(np.min(b[low] / Au[low]))
+                v, w = v * max(0.0, min(1.0, k)), w * max(0.0, min(1.0, k))
+        res = CBFResult(v, w, v_ref, w_ref, h_min=h_min, feasible=True)
         if len(A) and res.modified:
             u = np.array([v, w])
             tight = np.abs(A @ u - b) < 1e-3 * (1 + np.abs(b))
@@ -188,7 +232,16 @@ class CBFSafety:
             h(x_k+1) >= (1 - gamma) h(x_k)      for every circle and obstacle
 
         (a continuous-time rate integrated over a whole step could overshoot the barrier). The step is scaled
-        down (bisection on its length) until the condition holds; a step that only moves away is never cut."""
+        down (bisection on its length) until the condition holds; a step that only moves away is never cut.
+
+        Fails closed like ``filter``: a non-finite step or no obstacle data (``pts_base is None``) gives no
+        step at all. An empty array means "the sensors see nothing nearby" and leaves the step free."""
+        if not (math.isfinite(dx) and math.isfinite(dtheta)):
+            res = self._stop(0.0, 0.0, "non-finite step")
+            return 0.0, 0.0, res
+        if pts_base is None and self.enabled:
+            res = self._stop(dx, dtheta, "no obstacle data")
+            return 0.0, 0.0, res
         obs = self.obstacles(pts_base)
         gamma = float(np.clip(self.alpha * 0.33, 0.05, 1.0))
 
@@ -345,16 +398,22 @@ class SafeBase:
             setattr(self._robot, name, value)
 
     def _filter(self, dx: float, dth: float) -> tuple[float, float]:
-        w = self.world
-        pts = w.obstacle_points() if w is not None else None
-        if pts is None:
-            return dx, dth
-        sx, st, res = w.cbf.limit_step(dx, dth, pts)
-        note = ""
-        if abs(sx - dx) > 1e-3 or abs(st - dth) > 1e-3:
-            note = f"barrier limited step {dx:+.2f} m/{dth:+.2f} rad -> {sx:+.2f}/{st:+.2f}"
-            import logging
+        import logging
 
+        w = self.world
+        if w is None or getattr(w, "cbf", None) is None:  # no world model: nothing to check the step against
+            note = "no obstacle data: base step refused"
+            if note != self.last_note:
+                logging.getLogger(__name__).warning("follow: %s", note)
+            object.__setattr__(self, "last_note", note)
+            return 0.0, 0.0
+        sx, st, res = w.cbf.limit_step(dx, dth, w.obstacle_points())
+        note = ""
+        if not res.feasible:
+            note = f"{res.reason}: base step refused"
+        elif abs(sx - dx) > 1e-3 or abs(st - dth) > 1e-3:
+            note = f"barrier limited step {dx:+.2f} m/{dth:+.2f} rad -> {sx:+.2f}/{st:+.2f}"
+        if note and note != self.last_note:
             logging.getLogger(__name__).info("follow: %s", note)
         object.__setattr__(self, "last_note", note)
         return sx, st

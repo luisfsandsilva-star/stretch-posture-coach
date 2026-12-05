@@ -107,6 +107,14 @@ _T: dict[str, dict[str, str]] = {
         "es": "Dejé de bajar el brazo: hay un obstáculo debajo ({x}).",
     },
     "robot.stowed": {"en": "Robot at rest.", "es": "Robot en reposo."},
+    "robot.no_obstacle_data": {
+        "en": "Not moving the arm: the lidar is not sending data, so I can't check that the way is clear.",
+        "es": "No muevo el brazo: el lidar no está enviando datos y no puedo revisar que el paso esté libre.",
+    },
+    "robot.arm_not_now": {
+        "en": "The arm can't move right now ({mode}).",
+        "es": "El brazo no se puede mover ahora ({mode}).",
+    },
     # ---- language
     "lang.name": {"en": "English", "es": "Español"},
     "lang.switched": {"en": "Language: English", "es": "Idioma: español"},

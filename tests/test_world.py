@@ -262,11 +262,25 @@ def test_lidar_guard_and_haptics():
 
 
 def test_teleop_controller_drives_squeezes_and_times_out():
+    from types import SimpleNamespace
+
+    from stretch_posture_coach.cbf import CBFSafety
     from stretch_posture_coach.teleop import TeleopCommand, TeleopController
 
     robot = SimRobot()
-    tc = TeleopController(load_config()["teleop"], robot, world=None, server=None)
     now = time.monotonic()
+    # no world model = no obstacle data: the base stays put (fail closed)
+    blind = TeleopController(load_config()["teleop"], SimRobot(), world=None, server=None)
+    st = blind.step(TeleopCommand(t=now, drive=(1.0, 0.0)), now)
+    assert st["v"] == 0.0 and "no lidar" in st["note"]
+    # a fresh lidar scan that sees nothing nearby
+    clear = SimpleNamespace(
+        cbf=CBFSafety({}),
+        obstacle_points=lambda: np.zeros((0, 2)),
+        loc=SimpleNamespace(latest_points=np.zeros((0, 2))),
+        base_pose=lambda: np.zeros(3),
+    )
+    tc = TeleopController(load_config()["teleop"], robot, world=clear, server=None)
     st = tc.step(TeleopCommand(t=now, drive=(1.0, 0.0), gripper="close"), now)
     assert st["active"] and st["v"] == pytest.approx(0.25)
     assert ("gripper", -100.0) in robot.log

@@ -43,20 +43,32 @@ class ArmMotion:
         self.log: list[dict] = []
 
     # ---------------------------------------------------------------- obstacles
-    def _points(self) -> np.ndarray:
-        """Base-frame obstacle points (x, y, z) from the lidar and the voxel map."""
+    def _points(self) -> np.ndarray | None:
+        """Base-frame obstacle points (x, y, z) from the lidar and the voxel map; None = no obstacle data (no
+        lidar, or it stopped sending scans), which every check treats as "not clear"."""
         w = self.world
         pts = w.obstacle_points() if w is not None and hasattr(w, "obstacle_points") else None
-        if pts is None or not len(pts):
+        if pts is None:
+            return None
+        if not len(pts):
             return np.zeros((0, 3))
         p = np.asarray(pts, float)
         if p.shape[1] == 2:
             p = np.column_stack([p, np.full(len(p), self.body.dims.lidar_z)])
         return p
 
+    def _no_data(self) -> dict:
+        msg = t("robot.no_obstacle_data", self.lang)
+        log.warning(msg)
+        self.say(msg)
+        return {"ok": False, "reason": "no obstacle data", "detail": msg}
+
     def blocked(self, x: tuple, y: tuple, z: tuple, pts=None) -> np.ndarray:
-        """Obstacle points inside the axis-aligned box (base frame), inflated by the clearance."""
+        """Obstacle points inside the axis-aligned box (base frame), inflated by the clearance. Callers check
+        for missing data first (``_points() is None``)."""
         p = self._points() if pts is None else pts
+        if p is None:
+            p = np.zeros((0, 3))
         c = self.clearance
         m = (
             (p[:, 0] > x[0] - c)
@@ -103,9 +115,8 @@ class ArmMotion:
         return ok
 
     def _head(self, pan: float, tilt: float) -> None:
-        self.robot._send({"cmd": "move_to", "pan": pan, "tilt": tilt}) if hasattr(
-            self.robot, "_send"
-        ) else None
+        if hasattr(self.robot, "move_head"):
+            self.robot.move_head(pan, tilt)
 
     # ---------------------------------------------------------------- sequences
     def startup(self, home: bool = True) -> dict:
@@ -114,23 +125,22 @@ class ArmMotion:
             return {"ok": False, "reason": "no arm"}
         self._head(HEAD_REST["pan"], HEAD_REST["tilt"])
         if home and getattr(r, "homed", None) is False:
-            w = self.world  # decide on what the sensors see, not on "nothing seen yet"
+            # decide on what the sensors see, not on "nothing seen yet": wait a little for the first scans
             t0 = time.monotonic()
-            while (
-                w is not None
-                and hasattr(w, "obstacle_points")
-                and w.obstacle_points() is None
-                and time.monotonic() - t0 < 5.0
-            ):
+            pts = self._points()
+            while pts is None and time.monotonic() - t0 < float(getattr(self, "data_wait_s", 5.0)):
                 time.sleep(0.1)
-            hit = self.blocked(*self.homing_volume())
+                pts = self._points()
+            if pts is None:  # homing extends the arm fully: never do it without seeing the sweep
+                return self._no_data()
+            hit = self.blocked(*self.homing_volume(), pts=pts)
             if len(hit):
                 msg = t("robot.home_blocked", self.lang, x=self._where(hit))
                 log.warning(msg)
                 self.say(msg)
                 return {"ok": False, "reason": "blocked", "detail": msg}
             self.say(t("robot.homing", self.lang))
-            r._send({"cmd": "home"})
+            r.home()
             t0 = time.monotonic()
             while not getattr(r, "homed", False) and time.monotonic() - t0 < 120:
                 if getattr(r, "runstop", False):
@@ -147,8 +157,14 @@ class ArmMotion:
                 return {"ok": False, "reason": "lift"}
             d = self.body.dims
             z = ready["lift"] + d.gripper_dz[0], ready["lift"] + d.gripper_dz[1]
+            pts = self._points()
+            if pts is None:  # unfolding swings the gripper out: only where it was seen to be clear
+                return self._no_data()
             hit = self.blocked(
-                (d.wrist_xy0[0] - 0.1, d.wrist_xy0[0] + 0.1), (d.wrist_xy0[1] - d.gripper_len, d.base_y[0]), z
+                (d.wrist_xy0[0] - 0.1, d.wrist_xy0[0] + 0.1),
+                (d.wrist_xy0[1] - d.gripper_len, d.base_y[0]),
+                z,
+                pts=pts,
             )
             if len(hit):
                 msg = t("robot.home_blocked", self.lang, x=self._where(hit))
@@ -166,8 +182,7 @@ class ArmMotion:
     def shutdown(self) -> dict:
         r = self.robot
         if not getattr(r, "has_arm", False) or not getattr(r, "homed", True):
-            if hasattr(r, "_send"):
-                self._head(HEAD_REST["pan"], HEAD_REST["tilt"])
+            self._head(HEAD_REST["pan"], HEAD_REST["tilt"])
             return {"ok": False, "reason": "no arm or not homed"}
         self.say(t("robot.stowing", self.lang))
         if hasattr(r, "drive"):
@@ -183,7 +198,14 @@ class ArmMotion:
         d = self.body.dims
         lift = float((getattr(r, "joints", None) or {}).get("lift", stow["lift"]))
         target = stow["lift"]
-        hit = self.blocked(d.arm_x, (d.wrist_xy0[1] - 0.05, d.arm_y0), (d.base_h + 0.02, lift + d.arm_dz[0]))
+        pts = self._points()
+        if pts is None:  # can't see under the arm: leave the lift where it is
+            self._no_data()
+            self._head(HEAD_REST["pan"], HEAD_REST["tilt"])
+            return {"ok": False, "reason": "no obstacle data", "lift": lift}
+        hit = self.blocked(
+            d.arm_x, (d.wrist_xy0[1] - 0.05, d.arm_y0), (d.base_h + 0.02, lift + d.arm_dz[0]), pts=pts
+        )
         if len(hit):
             top = float(hit[:, 2].max())
             target = max(target, top - d.gripper_dz[0] + self.clearance)
