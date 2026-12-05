@@ -19,6 +19,13 @@ log = logging.getLogger(__name__)
 _HEAD_KEYS = {"pan", "tilt", "runstop", "base_x", "base_y", "base_theta", "homed", "homing"}
 
 
+def _finite(x) -> bool:
+    try:
+        return math.isfinite(float(x))
+    except (TypeError, ValueError):
+        return False
+
+
 def stretch_body_available(python: str = "/usr/bin/python3") -> bool:
     exe = shutil.which(python) or python
     try:
@@ -71,6 +78,15 @@ class NullHead:
         pass
 
     def hold(self) -> None:
+        pass
+
+    def move_head(self, pan: float, tilt: float) -> None:
+        pass
+
+    def home(self) -> None:
+        pass
+
+    def cancel_motion(self) -> None:
         pass
 
     def close(self) -> None:
@@ -177,6 +193,8 @@ class StretchHead:
         c = self.cfg
         if target_xy is None or not c.get("head_tracking", True):
             return
+        if not (_finite(target_xy[0]) and _finite(target_xy[1])):
+            return
         if now - self._last_cmd < 1.0 / float(c.get("track_hz", 4)):
             return
         ex, ey = target_xy[0] - 0.5, target_xy[1] - 0.5
@@ -200,42 +218,66 @@ class StretchHead:
         last = getattr(self, "_last_look_target", None)
         if last and abs(last[0] - pan) < 0.02 and abs(last[1] - tilt) < 0.02:
             return
+        if not (_finite(pan) and _finite(tilt)):
+            return
         tilt = max(-1.3, min(0.4, tilt))
         self._send({"cmd": "move_to", "pan": pan, "tilt": tilt})
         self._last_look, self._last_look_target = now, (pan, tilt)
 
+    def move_head(self, pan: float | None, tilt: float | None) -> None:
+        """Absolute head target right now (no rate limit / deadband); None leaves that joint where it is."""
+        if (pan is not None and not _finite(pan)) or (tilt is not None and not _finite(tilt)):
+            return
+        self._send({"cmd": "move_to", "pan": pan, "tilt": tilt})
+
     def base_rotate(self, rad: float, compensate_head: bool = True) -> None:
         """Rotate the base (CCW positive). Optionally counter-pan the head so the camera keeps looking at the
         same spot while the body turns underneath it."""
-        if not self.has_base or not rad:
+        if not self.has_base or not rad or not _finite(rad):
             return
         self._send({"cmd": "base", "rotate": rad})
         if compensate_head:
             self._send({"cmd": "move_by", "pan": -rad, "tilt": 0.0})
 
     def base_translate(self, meters: float) -> None:
-        if not self.has_base or not meters:
+        if not self.has_base or not meters or not _finite(meters):
             return
         self._send({"cmd": "base", "translate": meters})
 
     # ---------------------------------------------------------------- expert teleop (whole-robot mode)
     def drive(self, v: float, w: float) -> None:
-        """Base velocity (m/s, rad/s). Must be repeated: the helper stops the base 0.3 s after the last one."""
+        """Base velocity (m/s, rad/s). Must be repeated: the helper stops the base 0.3 s after the last one.
+        A non-finite value becomes a stop."""
         if self.has_base:
+            if not (_finite(v) and _finite(w)):
+                v = w = 0.0
             self._send({"cmd": "drive", "v": float(v), "w": float(w)})
 
     def set_joints(self, **targets) -> None:
-        """Absolute targets for lift / arm (m) and wrist_yaw / wrist_pitch / wrist_roll (rad)."""
+        """Absolute targets for lift / arm (m) and wrist_yaw / wrist_pitch / wrist_roll (rad). A message with a
+        non-finite target is dropped whole."""
         if self.has_arm:
-            self._send({"cmd": "joints", **{k: float(v) for k, v in targets.items() if v is not None}})
+            t = {k: float(v) for k, v in targets.items() if v is not None}
+            if t and all(map(_finite, t.values())):
+                self._send({"cmd": "joints", **t})
 
     def gripper(self, pct: float) -> None:
-        if self.has_base:
+        if self.has_base and _finite(pct):
             self._send({"cmd": "gripper", "pos": float(pct)})
 
     def hold(self) -> None:
         if self.has_base:
             self._send({"cmd": "hold"})
+
+    def home(self) -> None:
+        """Start stretch_body's homing (lift, arm, wrist, gripper) in the helper; ``homed`` turns True when done.
+        The caller is responsible for checking that the arm's sweep is clear (``motion.ArmMotion``)."""
+        if self.has_base:
+            self._send({"cmd": "home"})
+
+    def cancel_motion(self) -> None:
+        """Stop whatever the base and arm are doing now (an in-flight follow / survey step, an arm sequence)."""
+        self.hold()
 
     def close(self) -> None:
         self._send({"cmd": "quit"})

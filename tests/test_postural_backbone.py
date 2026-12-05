@@ -208,6 +208,12 @@ class FakeArmRobot:
         if msg.get("cmd") == "home":
             self.homed = True
 
+    def home(self):
+        self._send({"cmd": "home"})
+
+    def move_head(self, pan, tilt):
+        self.sent.append({"cmd": "look", "pan": pan, "tilt": tilt})
+
     def drive(self, v, w):
         pass
 
@@ -239,7 +245,7 @@ def test_shutdown_retracts_folds_then_lowers_and_stops_above_an_obstacle():
     r = FakeArmRobot(
         homed=True, joints={"lift": 0.8, "arm": 0.35, "wrist_yaw": 0.0, "wrist_pitch": 0.0, "wrist_roll": 0.0}
     )
-    res = ArmMotion(r, FakeWorld(None), None, "en", {"step_timeout_s": 1}).shutdown()
+    res = ArmMotion(r, FakeWorld(np.zeros((0, 3))), None, "en", {"step_timeout_s": 1}).shutdown()
     keys = [list(m) for m in r.moves]
     assert (
         keys[0] == ["arm"] and "wrist_pitch" in keys[1] and keys[2] == ["wrist_yaw"] and keys[3] == ["lift"]

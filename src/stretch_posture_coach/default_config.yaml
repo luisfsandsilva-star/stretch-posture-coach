@@ -156,6 +156,8 @@ safety:
   range_m: 2.5             # obstacles considered
   cell_m: 0.08
   max_constraints: 24
+  max_scan_age_s: 0.5      # FAIL CLOSED: with no lidar scan newer than this (no lidar, unplugged, reader died) the
+                           # base does not move (teleop, follow, survey spin) and the arm does not home/unfold/lower
 
 # Follow mode: Stretch turns its body to face you and keeps a safe distance using the mobile base.
 # OFF by default; enable with `posture-coach follow` or `posture-coach run --follow`.
@@ -276,7 +278,10 @@ lidar:
   clockwise: true          # RPLidar angles grow clockwise seen from above
   x: 0.0                   # laser position in base_link (m)
   y: 0.0
-  min_range_m: 0.25        # ignore returns from the robot's own body
+  min_range_m: 0.25        # ignore returns from the robot's own body. BLIND ZONE: with the lidar at the base origin
+                           # this hides anything within ~20 cm of the front edge and ~8 cm of the sides of the base
+                           # (a foot, a child sitting next to the robot). Rotating in place keeps it hidden. Smaller
+                           # values need a check with `posture-coach lidar-test` that the body itself is not seen.
   max_range_m: 10.0
   map_res_m: 0.05
   map_size_m: 40.0

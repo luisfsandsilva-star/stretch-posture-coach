@@ -22,6 +22,7 @@ from .cbf import SafeBase
 from .coach import Coach
 from .fall import ALARM, CHECK, IMPACT, OK, FallDetector, features_from, hip_height_from_depth
 from .follow import Follower, person_distance
+from .i18n import t
 from .llm import OllamaClient, OllamaError
 from .logger import SessionLogger
 from .modes import POLICIES, Ev, Mode, ModeMachine
@@ -314,6 +315,7 @@ class Pipeline:
         if hasattr(self.speaker, "set_language"):
             self.speaker.set_language(self.lang)
         self.motion = None
+        self._arm_lock = threading.Lock()  # one arm sequence (ready / stow) at a time
         if getattr(self.head, "has_arm", False):
             from .motion import ArmMotion
 
@@ -381,8 +383,20 @@ class Pipeline:
             elif c == "end_session":
                 return self.request_end_session(who)
             elif c in ("stow", "ready") and self.motion is not None:
+                # only when nobody else owns the arm: not during the survey, a fall response or a runstop
+                if not self.fsm.is_(Mode.AUTONOMOUS, Mode.TELEOP):
+                    return {"ok": False, "error": t("robot.arm_not_now", self.lang, mode=self.fsm.mode.value)}
+                if not self._arm_lock.acquire(blocking=False):  # one arm sequence at a time
+                    return {"ok": False, "error": "an arm sequence is already running"}
                 fn = self.motion.shutdown if c == "stow" else (lambda: self.motion.startup(home=False))
-                threading.Thread(target=fn, daemon=True, name=f"arm-{c}").start()
+
+                def run_arm(fn=fn):
+                    try:
+                        fn()
+                    finally:
+                        self._arm_lock.release()
+
+                threading.Thread(target=run_arm, daemon=True, name=f"arm-{c}").start()
             else:
                 return {"ok": False, "error": f"unknown command {c!r}"}
         except (ValueError, KeyError, TypeError) as e:
@@ -421,6 +435,9 @@ class Pipeline:
             self.coach.mute(getattr(self.coach, "_t", 0.0), 5.0)  # short grace before tips resume
         if old == Mode.TELEOP and hasattr(self.head, "drive"):
             self.head.drive(0.0, 0.0)  # leaving expert control: make sure the base is stopped
+        if new in (Mode.FALL_RESPONSE, Mode.SAFE_STOP) and hasattr(self.head, "cancel_motion"):
+            # a follow / survey step or an arm sequence may still be running: stop it now, not when it ends
+            self.head.cancel_motion()
         if self.logger:
             self.logger.event(
                 {

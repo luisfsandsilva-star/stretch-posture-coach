@@ -259,6 +259,7 @@ class LiveWorld:
         from .cbf import CBFSafety
 
         self.cbf = CBFSafety(cfg.get("safety", {}))
+        self.max_scan_age = float(cfg.get("safety", {}).get("max_scan_age_s", 0.5))
         from .scenegraph import SceneGraph, SemanticDetector
 
         gc = cfg.get("scene_graph", {})
@@ -315,7 +316,8 @@ class LiveWorld:
 
     @property
     def lidar_ok(self) -> bool:
-        return self.loc.enabled
+        """A lidar is delivering scans right now (not just "was once"): see ``safety.max_scan_age_s``."""
+        return self.loc.fresh(self.max_scan_age)
 
     # ---------------------------------------------------------------- per frame (pipeline thread)
     def update(self, ts, frame, depth, intr, pan, tilt, pose=None, min_vis=0.5, assessment=None) -> dict:
@@ -465,6 +467,7 @@ class LiveWorld:
         old = self.loc
         self.loc = Localizer(self.cfg.get("lidar", {}))
         self.loc.enabled = old.enabled
+        self.loc.last_rx = old.last_rx
         with self.aligner.lock:
             self.aligner.n = 0
         self.map.clear()
@@ -576,9 +579,21 @@ class LiveWorld:
     def obstacle_points(self):
         """Obstacles for the barrier filter, base frame: the latest lidar scan (at the lidar height) plus, with
         ``safety.use_map`` (default on), the voxel map's points near the robot WITH their height, so the arm's
-        footprint circles see table tops and shelves the lidar plane passes under. None without a lidar."""
-        if not self.loc.enabled:
+        footprint circles see table tops and shelves the lidar plane passes under.
+
+        None = NO obstacle data (no lidar, or its last scan is older than ``safety.max_scan_age_s``): every
+        consumer must then refuse to move the base or the arm. An empty array means "nothing nearby"."""
+        if not self.lidar_ok:
+            age = self.loc.scan_age()
+            if self.loc.enabled and not getattr(self, "_stale_warned", False):
+                log.warning(
+                    "lidar: last scan %.1f s old - base and arm motion locked until scans resume", age
+                )
+                self._stale_warned = True
             return None
+        if getattr(self, "_stale_warned", False):
+            log.info("lidar: scans resumed")
+            self._stale_warned = False
         lid = self.loc.latest_points
         near = self.near_points_base()
         if near is None or not len(near):

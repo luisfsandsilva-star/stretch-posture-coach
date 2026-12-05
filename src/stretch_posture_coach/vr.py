@@ -39,6 +39,7 @@ import asyncio
 import hmac
 import json
 import logging
+import math
 import secrets
 import ssl
 import struct
@@ -814,9 +815,15 @@ class VRServer:
                                 self._teleop_gripper = m["gripper"]
                             self._teleop_cmd = TeleopCommand.from_msg(m, time.monotonic())
                     elif m.get("type") == "look":
+                        try:
+                            yaw, pitch = float(m.get("yaw", 0)), float(m.get("pitch", 0))
+                        except (TypeError, ValueError):
+                            continue
+                        if not (math.isfinite(yaw) and math.isfinite(pitch)):
+                            continue  # JSON allows NaN / Infinity: never pass them to the head
                         self._look = {
-                            "yaw": float(m.get("yaw", 0)),
-                            "pitch": float(m.get("pitch", 0)),
+                            "yaw": yaw,
+                            "pitch": pitch,
                             "active": bool(m.get("active")),
                             "t": time.monotonic(),
                         }

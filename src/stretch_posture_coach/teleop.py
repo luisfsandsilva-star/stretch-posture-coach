@@ -83,24 +83,39 @@ class TeleopCommand:
 
     @classmethod
     def from_msg(cls, m: dict, now: float) -> TeleopCommand:
-        d = m.get("drive") or [0, 0]
+        """Parse a headset message. Anything malformed or non-finite (JSON allows NaN / Infinity) becomes "no
+        command" for that part: the drive stops, the hand pose / aperture are dropped."""
         hand = m.get("hand") or {}
-        p = hand.get("p")
-        q = hand.get("q")
-        ap = m.get("aperture")
+        drive = _finite_vec(m.get("drive"), 2)
+        p = _finite_vec(hand.get("p") if isinstance(hand, dict) else None, 3)
+        q = _finite_vec(hand.get("q") if isinstance(hand, dict) else None, 4)
+        ap = _finite_vec([m.get("aperture")], 1)
         return cls(
             t=now,
-            drive=(float(d[0]), float(d[1])),
-            hand_p=np.array(p, float) if p is not None and len(p) == 3 else None,
-            hand_q=tuple(float(v) for v in q) if q is not None and len(q) == 4 else None,
+            drive=(float(drive[0]), float(drive[1])) if drive is not None else (0.0, 0.0),
+            hand_p=np.array(p, float) if p is not None else None,
+            hand_q=tuple(p_ for p_ in q) if q is not None else None,
             clutch=bool(m.get("clutch")),
             precision=bool(m.get("precision")),
             wrist=bool(m.get("wrist", True)),
             gripper=m.get("gripper") if m.get("gripper") in ("open", "close") else None,
-            aperture=None if ap is None else float(np.clip(ap, 0, 1)),
+            aperture=None if ap is None else float(np.clip(ap[0], 0, 1)),
             mode=str(m.get("mode", "controllers")),
             frame="base" if m.get("frame") == "base" else "map",
         )
+
+
+def _finite_vec(v, n: int) -> list[float] | None:
+    """``v`` as n finite floats, or None (missing, wrong length, not numbers, NaN or infinite)."""
+    if v is None or isinstance(v, (str, bytes, dict)):
+        return None
+    try:
+        out = [float(x) for x in v]
+    except (TypeError, ValueError):
+        return None
+    if len(out) != n or not all(math.isfinite(x) for x in out):
+        return None
+    return out
 
 
 JOINT_LIMITS = {
@@ -265,18 +280,33 @@ class TeleopController(threading.Thread):
         # base
         v = self.max_v * shape_axis(cmd.drive[0])
         w = self.max_w * shape_axis(cmd.drive[1])
-        pts = None
-        if self.world is not None and getattr(self.world, "lidar_ok", False):
-            pts = self.world.loc.latest_points
         cbf = None
-        if pts is not None and getattr(self.world, "cbf", None) is not None and (v or w):
-            cbf = self.world.cbf.filter(v, w, pts)  # minimal change that keeps every lidar barrier h >= 0
-            if cbf.modified:
-                notes.append(f"barrier: {cbf.v_ref:.2f}->{cbf.v:.2f} m/s, {cbf.w_ref:.2f}->{cbf.w:.2f} rad/s")
-            v, w = cbf.v, cbf.w
-        v, gnote = self.guard(v, pts)
-        if gnote:
-            notes.append(gnote)
+        if v or w:
+            # Fail closed: without fresh obstacle data (no lidar, or it stopped) the base does not move.
+            w_ = self.world
+            obstacles = w_.obstacle_points() if w_ is not None and hasattr(w_, "obstacle_points") else None
+            if obstacles is None or getattr(w_, "cbf", None) is None:
+                v = w = 0.0
+                notes.append("no lidar data: base locked")
+            else:
+                # minimal change that keeps every barrier h >= 0 (lidar + map points, incl. the arm's height)
+                cbf = w_.cbf.filter(v, w, obstacles, v_max=self.max_v, w_max=self.max_w)
+                if not cbf.feasible:
+                    notes.append(f"barrier: {cbf.reason}, stopped")
+                elif cbf.modified:
+                    notes.append(
+                        f"barrier: {cbf.v_ref:.2f}->{cbf.v:.2f} m/s, {cbf.w_ref:.2f}->{cbf.w:.2f} rad/s"
+                    )
+                v, w = cbf.v, cbf.w
+                # emergency layer on the raw lidar scan (base height only)
+                v, gnote = self.guard(v, w_.loc.latest_points)
+                if gnote:
+                    notes.append(gnote)
+        # last line: finite and within the configured caps whatever happened above
+        if not (math.isfinite(v) and math.isfinite(w)):
+            v = w = 0.0
+        v = min(max(v, -self.max_v), self.max_v)
+        w = min(max(w, -self.max_w), self.max_w)
         if v or w or self._was_driving:
             r.drive(v, w)
         self._was_driving = bool(v or w)
