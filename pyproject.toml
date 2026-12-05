@@ -28,6 +28,8 @@ dependencies = [
 postural = ["ultralytics>=8.3"]
 # MuJoCo simulation of Stretch 3 (posture-coach sim). 3.2.6 is the version Hello Robot's stretch.xml compiles with.
 sim = ["mujoco==3.2.6"]
+# Gaussian splatting of recorded sessions on the CPU (splat/)
+splat = ["torch>=2.2", "scipy>=1.11", "plyfile>=1.0"]
 
 [project.scripts]
 posture-coach = "stretch_posture_coach.cli:main"
@@ -52,6 +54,7 @@ ignore = ["E501", "B008"]  # B008: typer.Option() defaults are the Typer idiom
 
 [tool.ruff.lint.per-file-ignores]
 "src/stretch_posture_coach/robot_helper.py" = ["UP"]  # runs on the robot's system python
+"splat/*.py" = ["E741", "B007", "UP031"]  # maths notation (I, O, l) in the splatting code
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -411,6 +411,22 @@ within 1 m of a segmented object (10 at tables), and shows the person's mean REB
 
 ![Scene graph of the real session](docs/examples/scene_graph.png)
 
+To build it for any recorded session (the report builds the scene map it needs first):
+
+    uv run posture-coach report SESSION        # scene/points.bin, map.png, scene.ply, report.html
+    uv run posture-coach scene-graph SESSION   # scene/scene_graph.json; prints the objects and relations
+
+### Gaussian splat of the room
+
+`splat/` turns the same lidar-posed RGB-D keyframes into a photorealistic 3-D Gaussian splat, offline on a CPU. It
+can merge several sessions of one room and render a fly-through video; `scene.ply` opens in standard splat viewers.
+
+    uv sync --extra splat
+    uv run python splat/prep.py --work out/room SESSION && uv run python splat/carve.py --work out/room
+    uv run python splat/train.py --work out/room --minutes 15 && uv run python splat/flythrough.py --work out/room
+
+See [splat/README.md](splat/README.md) for merging sessions and the options.
+
 ## Session report on the web
 
 **End session & save report** (button on the live page `:8080`, and on the VR page): closes the current session,
