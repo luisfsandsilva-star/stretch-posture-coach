@@ -1,0 +1,3 @@
+# Pins for the ROS 2 Humble environment (Python 3.10). Humble's message packages and cv_bridge are compiled
+# against numpy 1.x; a module built for numpy 1.x does not import under numpy 2.
+numpy>=1.26,<2

@@ -203,7 +203,9 @@ class CBFSafety:
             for c0, dk, o in pairs:
                 if abs(dtheta) > 0:
                     a = s * dtheta
-                    c = np.array([c0[0] * math.cos(a) - c0[1] * math.sin(a), c0[0] * math.sin(a) + c0[1] * math.cos(a)])
+                    c = np.array(
+                        [c0[0] * math.cos(a) - c0[1] * math.sin(a), c0[0] * math.sin(a) + c0[1] * math.cos(a)]
+                    )
                 else:
                     c = c0 + np.array([s * dx, 0.0])
                 e = c - o

@@ -18,3 +18,9 @@ check_snapshot.jpg
 *.part
 .ruff_cache/
 .pytest_cache/
+.DS_Store
+
+# ROS 2 workspace build output
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/

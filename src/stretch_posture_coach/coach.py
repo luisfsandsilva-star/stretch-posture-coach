@@ -102,7 +102,9 @@ def build_prompt(
     obs = (_observation_es if p.spanish else _observation_en)(kind, a, issues, now)
     if scene:  # from the scene graph: where the person is and what they are using
         obs += (f" Contexto de la escena (en inglés): {scene}" if p.spanish else f" Scene: {scene}") + (
-            " Si ayuda, adapta el consejo al mueble." if p.spanish else " If it helps, tailor the tip to that furniture."
+            " Si ayuda, adapta el consejo al mueble."
+            if p.spanish
+            else " If it helps, tailor the tip to that furniture."
         )
     if last_messages:
         obs += (
@@ -256,7 +258,9 @@ class Coach:
             if self.llm is not None:
                 t0 = time.monotonic()
                 try:
-                    raw = self.llm.chat(build_prompt(kind, a, issues, list(self.history), self.cfg, now, self.scene_text))
+                    raw = self.llm.chat(
+                        build_prompt(kind, a, issues, list(self.history), self.cfg, now, self.scene_text)
+                    )
                     text = clean_spoken(raw, allow_cjk=self.allow_cjk)
                     source = "llm"
                 except OllamaError as e:

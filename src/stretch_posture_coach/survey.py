@@ -201,7 +201,9 @@ class Survey:
             self.head.look(self.pans[0], self.tilt, now)
         elif self.phase == "front":
             self.head.look(self.front_pan, self.front_tilt, now)
-        log.info("SURVEY resumed in phase %s (step %d, interruption %d)", self.phase, self.i, self.interruptions)
+        log.info(
+            "SURVEY resumed in phase %s (step %d, interruption %d)", self.phase, self.i, self.interruptions
+        )
         return None
 
     def status(self) -> dict:

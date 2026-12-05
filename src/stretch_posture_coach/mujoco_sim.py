@@ -126,8 +126,11 @@ def _pose_points(position: str) -> dict:
         for k in ("head", "neck", "r_shoulder", "l_shoulder", "r_elbow", "l_elbow", "r_wrist", "l_wrist"):
             P[k] = lean(P[k], 28)
         n = P["neck"]
-        P["head"] = n + (lambda d: np.array([np.cos(0.5) * d[0] - np.sin(0.5) * d[2], d[1],
-                                             np.sin(0.5) * d[0] + np.cos(0.5) * d[2]]))(P["head"] - n)
+        P["head"] = n + (
+            lambda d: np.array(
+                [np.cos(0.5) * d[0] - np.sin(0.5) * d[2], d[1], np.sin(0.5) * d[0] + np.cos(0.5) * d[2]]
+            )
+        )(P["head"] - n)
         return P
     if position == "sitting":  # on a child's chair: seat 0.30 m
         up = 0.38 - P["pelvis"][2]
@@ -263,9 +266,7 @@ def mannequin_xml(position: str = "standing", pos=(1.5, 0.0), yaw: float = 0.0, 
             )
         )
     elif position in ("supine", "prone"):
-        extra = (
-            f'<geom name="{prefix}_mat" type="box" pos="0 0 0.01" size="0.35 0.75 0.01" rgba="0.3 0.6 0.4 1"/>'
-        )
+        extra = f'<geom name="{prefix}_mat" type="box" pos="0 0 0.01" size="0.35 0.75 0.01" rgba="0.3 0.6 0.4 1"/>'
     q = (math.cos(yaw / 2), math.sin(yaw / 2))
     return (
         f'<body name="{prefix}" mocap="true" pos="{pos[0]} {pos[1]} 0" quat="{q[0]:.5f} 0 0 {q[1]:.5f}">'
@@ -301,14 +302,22 @@ def scene_xml(person: dict | None) -> str:
     p = person or {}
     if p.get("enabled", True) is False:
         child = ""
-    elif p.get("poses"):  # several mannequins (e.g. sitting, standing, lying), swapped into place by the program
+    elif p.get(
+        "poses"
+    ):  # several mannequins (e.g. sitting, standing, lying), swapped into place by the program
         child = "".join(
-            mannequin_xml(q.get("position", "standing"), tuple(q.get("xy", (1.5, 0.0))), float(q.get("yaw", 0.0)),
-                          q.get("name", f"child{i}"))
+            mannequin_xml(
+                q.get("position", "standing"),
+                tuple(q.get("xy", (1.5, 0.0))),
+                float(q.get("yaw", 0.0)),
+                q.get("name", f"child{i}"),
+            )
             for i, q in enumerate(p["poses"])
         )
     else:
-        child = mannequin_xml(p.get("position", "standing"), tuple(p.get("xy", (1.5, 0.0))), float(p.get("yaw", 0.0)))
+        child = mannequin_xml(
+            p.get("position", "standing"), tuple(p.get("xy", (1.5, 0.0))), float(p.get("yaw", 0.0))
+        )
     return f"""<mujoco model="stretch posture coach room">
   <include file="stretch.xml"/>
   <statistic center="1 0 .75" extent="3"/>
@@ -403,7 +412,9 @@ class MujocoStretchSim:
         self.runstop = False
         self.rt_factor = float(c.get("realtime", 1.0))
         self.viewer = None
-        self.record_hz = float(c.get("record_hz", 0.0))  # > 0: keep (t, wall, qpos, mocap) for offline rendering
+        self.record_hz = float(
+            c.get("record_hz", 0.0)
+        )  # > 0: keep (t, wall, qpos, mocap) for offline rendering
         self.recording: list = []
         self.t_sim = 0.0
         self.running = True

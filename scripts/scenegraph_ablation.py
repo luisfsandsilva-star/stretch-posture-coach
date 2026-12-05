@@ -20,8 +20,10 @@ from stretch_posture_coach.config import load_config  # noqa: E402
 
 def ramp(a: dict, b: dict, secs: float) -> list[dict]:
     n = int(secs / S.DT)
-    return [{k: (a[k] + (i / n) * (b[k] - a[k]) if isinstance(a[k], float) else b[k]) for k in a}
-            for i in range(1, n + 1)]
+    return [
+        {k: (a[k] + (i / n) * (b[k] - a[k]) if isinstance(a[k], float) else b[k]) for k in a}
+        for i in range(1, n + 1)
+    ]
 
 
 def rest(rng, support):
@@ -57,15 +59,23 @@ def floor_fall(rng, support):
 def main(out: str = "sg_ablation.json") -> None:
     cfg = load_config()["fall"]
     res = {}
-    for name, gen, sup in (("rest_on_sofa_or_bed", rest, "sofa"), ("fall_to_floor_by_sofa", floor_fall, "floor")):
+    for name, gen, sup in (
+        ("rest_on_sofa_or_bed", rest, "sofa"),
+        ("fall_to_floor_by_sofa", floor_fall, "floor"),
+    ):
         on = off = 0
         n = 200
         for i in range(n):
             seed = 9000 + i
             on += S._run_fall(gen(np.random.default_rng(seed), sup), True, cfg)["check"]
             off += S._run_fall(gen(np.random.default_rng(seed), None), True, cfg)["check"]
-        res[name] = {"n": n, "checks_with_graph": on, "checks_without_graph": off,
-                     "ci_with": S.wilson(on, n), "ci_without": S.wilson(off, n)}
+        res[name] = {
+            "n": n,
+            "checks_with_graph": on,
+            "checks_without_graph": off,
+            "ci_with": S.wilson(on, n),
+            "ci_without": S.wilson(off, n),
+        }
     print(json.dumps(res, indent=1))
     json.dump(res, open(out, "w"), indent=1)
 

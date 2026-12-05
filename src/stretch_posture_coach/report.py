@@ -360,8 +360,11 @@ def scene_graph_section(session_dir: Path, cfg: dict) -> str:
         return f"<h2>Scene graph</h2><p class=muted>Scene graph failed: {html.escape(str(e))}</p>"
     if not g:
         return ""
-    objs = ", ".join(f"{n} {html.escape(pretty(k))}{'s' if n > 1 else ''}" for k, n in g["summary"].items()
-                     if k not in ("object", "tall_object"))
+    objs = ", ".join(
+        f"{n} {html.escape(pretty(k))}{'s' if n > 1 else ''}"
+        for k, n in g["summary"].items()
+        if k not in ("object", "tall_object")
+    )
     post = "".join(
         f"<tr><td>{html.escape(k.replace('_', ' '))}</td><td>{v['samples']}</td><td>{v['reba_mean']}</td></tr>"
         for k, v in list(g.get("posture_by_object", {}).items())[:10]
@@ -369,7 +372,9 @@ def scene_graph_section(session_dir: Path, cfg: dict) -> str:
     from collections import Counter
 
     fall_at = Counter(f["at"] for f in g.get("fall_events", []) if f["kind"] in ("fall_check", "fall_alarm"))
-    falls = ", ".join(f"{html.escape(k.replace('_', ' '))} ({n})" for k, n in fall_at.most_common(6)) or "none"
+    falls = (
+        ", ".join(f"{html.escape(k.replace('_', ' '))} ({n})" for k, n in fall_at.most_common(6)) or "none"
+    )
     occ = g.get("person_occluded_samples", 0)
     return f"""<h2>Scene graph</h2>
 <p>Objects segmented from the registered map: {objs or "none"}. {len(g["edges"])} relations

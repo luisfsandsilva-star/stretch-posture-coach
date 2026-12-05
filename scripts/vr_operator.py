@@ -91,9 +91,17 @@ async def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     w, h = (int(x) for x in a.size.split("x"))
     async with async_playwright() as pw:
-        b = await pw.chromium.launch(executable_path=a.chrome, headless=True, args=[
-            "--ignore-certificate-errors", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
-            "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"])
+        b = await pw.chromium.launch(
+            executable_path=a.chrome,
+            headless=True,
+            args=[
+                "--ignore-certificate-errors",
+                "--use-angle=swiftshader",
+                "--enable-unsafe-swiftshader",
+                "--use-fake-ui-for-media-stream",
+                "--use-fake-device-for-media-stream",
+            ],
+        )
         ctx = await b.new_context(ignore_https_errors=True, viewport={"width": w, "height": h})
         page = await ctx.new_page()
         page.on("pageerror", lambda e: print("pageerror", e, file=sys.stderr, flush=True))
@@ -155,12 +163,16 @@ async def main() -> None:
                         lab = labels[-5 + v]
                     res["ok"] = res["ok"] and await press(lab, i == len(m["values"]) - 1)
             elif op == "claim":
-                await page.evaluate("() => { document.getElementById('pin').value = '000000';"
-                                    " document.getElementById('claim').click(); }")
+                await page.evaluate(
+                    "() => { document.getElementById('pin').value = '000000';"
+                    " document.getElementById('claim').click(); }"
+                )
                 await asyncio.sleep(1.0)
                 res["state"] = await page.evaluate("() => window.__vr.S.teleop")
             elif op == "release":
-                await page.evaluate("() => { window.__vrStick = null; document.getElementById('release').click(); }")
+                await page.evaluate(
+                    "() => { window.__vrStick = null; document.getElementById('release').click(); }"
+                )
             elif op == "stick":
                 await page.evaluate("(d) => { window.__vrStick = d; }", m.get("drive"))
             elif op == "ack":

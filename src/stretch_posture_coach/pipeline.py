@@ -305,7 +305,9 @@ class Pipeline:
                 srv.snapshot_provider = lambda: self.alarm.snapshot
         from .postural import PosturalSession
 
-        self.postural = PosturalSession(cfg.get("postural", {}), self.logger.dir if self.logger else None, self.lang)
+        self.postural = PosturalSession(
+            cfg.get("postural", {}), self.logger.dir if self.logger else None, self.lang
+        )
         for srv in (self.streamer, self.vr):  # every command can come from the headset or the web page
             if srv is not None:
                 srv.on_command = self.command
@@ -315,7 +317,9 @@ class Pipeline:
         if getattr(self.head, "has_arm", False):
             from .motion import ArmMotion
 
-            self.motion = ArmMotion(self.head, self.world, self._say_now, self.lang, cfg.get("arm_motion", {}))
+            self.motion = ArmMotion(
+                self.head, self.world, self._say_now, self.lang, cfg.get("arm_motion", {})
+            )
             if cfg["robot"].get("home_on_start", True):
                 res = self.motion.startup(home=True)
                 log.info("arm startup: %s", res)
@@ -340,7 +344,9 @@ class Pipeline:
         if hasattr(self.speaker, "set_language"):
             self.speaker.set_language(self.lang)
         self.postural.lang = self.lang
-        self.alarm.templates = self.coach.templates  # fall alarm and its notifications follow the language too
+        self.alarm.templates = (
+            self.coach.templates
+        )  # fall alarm and its notifications follow the language too
         self.alarm.spanish = self.coach.persona.spanish
         if self.motion is not None:
             self.motion.lang = self.lang
@@ -382,8 +388,14 @@ class Pipeline:
         except (ValueError, KeyError, TypeError) as e:
             return {"ok": False, "error": str(e)}
         if self.logger:
-            self.logger.event({"kind": "command", "by": who, **{k: v for k, v in msg.items() if k != "notes"},
-                               "wall_time": time.time()})
+            self.logger.event(
+                {
+                    "kind": "command",
+                    "by": who,
+                    **{k: v for k, v in msg.items() if k != "notes"},
+                    "wall_time": time.time(),
+                }
+            )
         return {"ok": True, "postural": self.postural.status()}
 
     # ------------------------------------------------------------------ modes
@@ -477,7 +489,8 @@ class Pipeline:
             fh, fw = frame.shape[:2]
             self.estimator.depth = getattr(self.source, "last_depth", None)
             self.estimator.intrinsics = getattr(self.source, "intrinsics", None) or Intrinsics.from_fov(
-                fw, fh, float(self.cfg.get("vr", {}).get("fallback_hfov_deg", 60)))
+                fw, fh, float(self.cfg.get("vr", {}).get("fallback_hfov_deg", 60))
+            )
         pose = self.estimator.process(frame, ts)
         raw = None
         if pose is not None:
@@ -511,8 +524,13 @@ class Pipeline:
 
         kp = from_pose_result(pose, w_img, h_img) if pose is not None else None
         up_cam = wl["T"][:3, :3].T @ np.array([0.0, 0.0, 1.0])
-        self.postural.update(kp, up_cam, ts, (a.rula or {}).get("score") if a.present else None,
-                             (a.reba or {}).get("score") if a.present else None)
+        self.postural.update(
+            kp,
+            up_cam,
+            ts,
+            (a.rula or {}).get("score") if a.present else None,
+            (a.reba or {}).get("score") if a.present else None,
+        )
         self._update_fall(frame, pose, raw, depth, intr, ts)
         self._update_modes(ts)
         pol = self.fsm.policy
@@ -524,7 +542,9 @@ class Pipeline:
         forward_pan = self.front_pan
         # a headset steers the head in TELEOP; outside it (AUTONOMOUS) only if vr.look_outside_teleop - otherwise a
         # passive viewer takes the head from person tracking (Nov 22: person in view 25 % of an autonomous session)
-        look_ok = pol.head == "vr" or (pol.head == "track" and self.cfg.get("vr", {}).get("look_outside_teleop", True))
+        look_ok = pol.head == "vr" or (
+            pol.head == "track" and self.cfg.get("vr", {}).get("look_outside_teleop", True)
+        )
         look = self.vr.look_target() if self.vr and look_ok else None
         if look is not None and not self.vr_control:
             log.info("VR head control ON: the robot head starts at the front and follows the headset")
@@ -597,8 +617,11 @@ class Pipeline:
                 "front": [self.front_pan, self.front_tilt],
                 "postural": self.postural.status(),
                 "lang": self.lang,
-                "body": [b.to_dict() for b in self.world.cbf.body.shapes(dict(getattr(h, "joints", {}) or {}))]
-                if getattr(self.world.cbf, "body", None) is not None else None,
+                "body": [
+                    b.to_dict() for b in self.world.cbf.body.shapes(dict(getattr(h, "joints", {}) or {}))
+                ]
+                if getattr(self.world.cbf, "body", None) is not None
+                else None,
                 "footprint": [list(c) for c in self.world.cbf.circles()],
                 "collisions": len(getattr(getattr(h, "sim", None), "collisions", []) or []),
                 "teleop_state": None
@@ -831,8 +854,9 @@ class Pipeline:
 
         pos, view = self.postural.position, self.postural.view
         self.postural.close()
-        self.postural = PosturalSession({**self.cfg.get("postural", {}), "position": pos, "view": view},
-                                        self.logger.dir, self.lang)
+        self.postural = PosturalSession(
+            {**self.cfg.get("postural", {}), "position": pos, "view": view}, self.logger.dir, self.lang
+        )
         self.scene_rec = self._new_scene_recorder()
         log.info("Session %s ended (%s); new session %s started", old.dir.name, who, self.logger.dir.name)
         self._new_session_mode()

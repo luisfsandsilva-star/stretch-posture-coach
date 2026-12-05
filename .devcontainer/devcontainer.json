@@ -1,0 +1,24 @@
+{
+  "name": "stretch-posture-coach (ROS 2 Humble, CPU)",
+  "build": {
+    "dockerfile": "../docker/Dockerfile",
+    "context": ".."
+  },
+  "workspaceMount": "source=${localWorkspaceFolder},target=/ws,type=bind",
+  "workspaceFolder": "/ws",
+  "containerEnv": {
+    // MuJoCo models of Stretch 3 (stretch.xml + meshes). Mount them and point here to run the simulator.
+    "STRETCH_MUJOCO_MODELS": "${localEnv:STRETCH_MUJOCO_MODELS}"
+  },
+  "runArgs": ["--network=host", "--ipc=host"],
+  // the app itself, editable, from the mounted source (its dependencies are baked into the image)
+  "postCreateCommand": "uv pip install --python /opt/venv/bin/python --no-deps -e .",
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-python.python", "charliermarsh.ruff", "ms-iot.vscode-ros"],
+      "settings": {
+        "python.defaultInterpreterPath": "/opt/venv/bin/python"
+      }
+    }
+  }
+}

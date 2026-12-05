@@ -37,7 +37,9 @@ class FallFeatures:
     torso_len: float | None = None  # normalized image length shoulder-mid -> hip-mid
     hand_raised: bool = False
     support: str | None = None  # scene graph: what is under the hips ("floor", "sofa", "bed", "chair", ...)
-    cam_dps: float | None = None  # camera rotation speed (deg/s) from the registered pose: the robot's own motion
+    cam_dps: float | None = (
+        None  # camera rotation speed (deg/s) from the registered pose: the robot's own motion
+    )
 
 
 def hip_height_from_depth(

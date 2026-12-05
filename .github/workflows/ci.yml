@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uvx ruff check .
+      - run: uvx ruff format --check .
+
+  test:
+    # The app as it runs today: Python 3.11, uv lock (numpy 2). No hardware, no models: tests that need the
+    # MuJoCo models or a robot skip themselves.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends espeak-ng libportaudio2 libosmesa6
+      - run: uv sync --locked
+      - run: uv run pytest -q
+
+  ros2:
+    # ROS 2 Humble image (Ubuntu 22.04, Python 3.10, numpy 1.x): the environment check and the same tests.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          tags: posture-coach-ros:humble
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Environment check (rclpy + app dependencies in one process)
+        run: >
+          docker run --rm -v "$PWD":/ws posture-coach-ros:humble bash -c
+          "source /opt/ros/humble/setup.bash && uv pip install --python /opt/venv/bin/python --no-deps -e . -q
+          && python docker/spike_imports.py"
+      - name: Tests under ROS 2 Humble
+        run: >
+          docker run --rm -v "$PWD":/ws posture-coach-ros:humble bash -c
+          "source /opt/ros/humble/setup.bash && uv pip install --python /opt/venv/bin/python --no-deps -e . -q
+          && python -m pytest -q -p no:cacheprovider"

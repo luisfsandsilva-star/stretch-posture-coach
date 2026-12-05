@@ -233,7 +233,11 @@ class LiveWorld:
 
         self.loc = Localizer(lc)
         self.lidar = lidar
-        if self.lidar is None and hasattr(head, "make_lidar") and lc.get("enabled", "auto") not in (False, "false", "off"):
+        if (
+            self.lidar is None
+            and hasattr(head, "make_lidar")
+            and lc.get("enabled", "auto") not in (False, "false", "off")
+        ):
             self.lidar = head.make_lidar(on_scan=self._on_scan)  # simulator: the model's rangefinders
         elif self.lidar is None and lc.get("enabled", "auto") not in (False, "false", "off"):
             from .lidar import open_lidar
@@ -267,8 +271,9 @@ class LiveWorld:
         if self.graph_enabled and gc.get("detector", "auto") not in (False, "false", "off"):
             from .scenegraph import default_detector_path
 
-            self.detector = SemanticDetector(gc.get("detector_model") or default_detector_path(),
-                                             float(gc.get("detector_score", 0.4)))
+            self.detector = SemanticDetector(
+                gc.get("detector_model") or default_detector_path(), float(gc.get("detector_score", 0.4))
+            )
             if not self.detector.ok:
                 self.detector = None
         self.detector_stride = max(1, int(gc.get("detector_every_keyframes", 3)))
@@ -315,8 +320,11 @@ class LiveWorld:
     # ---------------------------------------------------------------- per frame (pipeline thread)
     def update(self, ts, frame, depth, intr, pan, tilt, pose=None, min_vis=0.5, assessment=None) -> dict:
         if getattr(self.head, "has_arm", False):  # the barrier's arm circles follow the joints
-            self.cbf.joints = {k: v for k, v in (getattr(self.head, "joints", None) or {}).items()
-                               if k in ("lift", "arm", "wrist_yaw", "wrist_pitch", "wrist_roll")}
+            self.cbf.joints = {
+                k: v
+                for k, v in (getattr(self.head, "joints", None) or {}).items()
+                if k in ("lift", "arm", "wrist_yaw", "wrist_pitch", "wrist_roll")
+            }
         base = self.base_pose()
         T = map_T_cam(base, pan or 0.0, tilt or 0.0, self.aligner)
         person = None
@@ -333,8 +341,15 @@ class LiveWorld:
             ang = math.degrees(math.acos(max(-1.0, min(1.0, (float(np.trace(R)) - 1.0) / 2.0))))
             cam_dps = ang / max(ts - prev[0], 1e-3)
         self._prev_T = (ts, T)
-        self.last = {"T": T, "base": base, "person": person, "t": ts, "pan": pan or 0.0, "tilt": tilt or 0.0,
-                     "cam_dps": cam_dps}
+        self.last = {
+            "T": T,
+            "base": base,
+            "person": person,
+            "t": ts,
+            "pan": pan or 0.0,
+            "tilt": tilt or 0.0,
+            "cam_dps": cam_dps,
+        }
         reba = None
         if assessment is not None and assessment.present and assessment.reba:
             reba = assessment.reba.get("score")
@@ -343,8 +358,12 @@ class LiveWorld:
             m = assessment.metrics if assessment is not None and assessment.present else {}
             incl = m.get("trunk_inclination") if m else None
             self.last["scene"] = self.graph.update_person(
-                person, None, m.get("posture") if m else None, cam_xyz=T[:3, 3],
-                lying=incl is not None and incl >= 55, metrics=m,
+                person,
+                None,
+                m.get("posture") if m else None,
+                cam_xyz=T[:3, 3],
+                lying=incl is not None and incl >= 55,
+                metrics=m,
             )
             self.graph.update_robot(base, T[:3, 3])
         elif "scene" in getattr(self, "_prev_last", {}):
@@ -392,7 +411,9 @@ class LiveWorld:
         import time as _time
 
         now = _time.monotonic()
-        if not self.graph_enabled or not (force or (self._map_changed and now - self._last_graph >= self.graph_period)):
+        if not self.graph_enabled or not (
+            force or (self._map_changed and now - self._last_graph >= self.graph_period)
+        ):
             return
         self._last_graph, self._map_changed = now, False
         centers, _ = self.map.snapshot()
@@ -430,7 +451,9 @@ class LiveWorld:
 
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             for name, score, box in self.detector.detect(rgb):
-                xyz = backproject_box(box, depth, [intr.fx, intr.fy, intr.cx, intr.cy, intr.w, intr.h], T, frame.shape)
+                xyz = backproject_box(
+                    box, depth, [intr.fx, intr.fy, intr.cx, intr.cy, intr.w, intr.h], T, frame.shape
+                )
                 if xyz is not None:
                     self.graph.add_detection(name, xyz, score)
 
@@ -474,7 +497,9 @@ class LiveWorld:
         if c is None:
             return None
         if self.graph_enabled and c.get("pos") is not None:
-            gev = self.graph.add_event(c.get("kind", kind or "event"), c["pos"], c.get("t", 0.0), c.get("title", ""))
+            gev = self.graph.add_event(
+                c.get("kind", kind or "event"), c["pos"], c.get("t", 0.0), c.get("title", "")
+            )
             if gev is not None and gev.attrs.get("at") not in (None, "floor"):
                 from .scenegraph import pretty
 
@@ -558,8 +583,11 @@ class LiveWorld:
         near = self.near_points_base()
         if near is None or not len(near):
             return lid
-        lid3 = np.column_stack([lid, np.full(len(lid), self.cbf.lidar_z)]) if lid is not None and len(lid) else \
-            np.zeros((0, 3))
+        lid3 = (
+            np.column_stack([lid, np.full(len(lid), self.cbf.lidar_z)])
+            if lid is not None and len(lid)
+            else np.zeros((0, 3))
+        )
         return np.vstack([lid3, near])
 
     def near_points_base(self, radius: float = 2.0) -> np.ndarray | None:
@@ -631,9 +659,16 @@ class LiveWorld:
 
     def scene_graph_msg(self) -> dict:
         ctx = self.last.get("scene") or {}
-        return {"type": "scene_graph", "version": self.graph.version, "boxes": self.graph.boxes(),
-                "person": ctx.get("text", ""), "support": ctx.get("support_id"), "at": ctx.get("at"),
-                "occluder": ctx.get("occluder_id"), "summary": self.graph.summary()}
+        return {
+            "type": "scene_graph",
+            "version": self.graph.version,
+            "boxes": self.graph.boxes(),
+            "person": ctx.get("text", ""),
+            "support": ctx.get("support_id"),
+            "at": ctx.get("at"),
+            "occluder": ctx.get("occluder_id"),
+            "summary": self.graph.summary(),
+        }
 
     def save_scene_graph(self, session_dir: Path) -> None:
         if not self.graph_enabled:
@@ -642,14 +677,20 @@ class LiveWorld:
             self._maybe_rebuild_graph(force=True)
             d = Path(session_dir) / "scene"
             d.mkdir(parents=True, exist_ok=True)
-            (d / "scene_graph_live.json").write_text(json.dumps(self.graph.to_json(), indent=1), encoding="utf-8")
+            (d / "scene_graph_live.json").write_text(
+                json.dumps(self.graph.to_json(), indent=1), encoding="utf-8"
+            )
         except Exception as e:
             log.debug("save scene graph: %s", e)
 
     def status(self) -> dict:
-        return {"lidar": self.loc.status(), "floor": self.aligner.status(), "map_voxels": len(self.map),
-                "scene_graph": self.graph.summary() if self.graph_enabled else None,
-                "scene": (self.last.get("scene") or {}).get("text")}
+        return {
+            "lidar": self.loc.status(),
+            "floor": self.aligner.status(),
+            "map_voxels": len(self.map),
+            "scene_graph": self.graph.summary() if self.graph_enabled else None,
+            "scene": (self.last.get("scene") or {}).get("text"),
+        }
 
     def close(self):
         self._running = False

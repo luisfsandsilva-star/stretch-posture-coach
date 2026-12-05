@@ -62,7 +62,9 @@ def block_boot_ci(x, block: int, n=2000, seed=0) -> tuple[float, float]:
     rng = np.random.default_rng(seed)
     nb = int(math.ceil(len(x) / block))
     starts = np.arange(len(x) - block + 1)
-    b = [np.concatenate([x[s : s + block] for s in rng.choice(starts, nb)])[: len(x)].mean() for _ in range(n)]
+    b = [
+        np.concatenate([x[s : s + block] for s in rng.choice(starts, nb)])[: len(x)].mean() for _ in range(n)
+    ]
     return (float(np.percentile(b, 2.5)), float(np.percentile(b, 97.5)))
 
 
@@ -96,7 +98,9 @@ def _slam_trial(seed: int) -> dict:
         p, inside = (0.0, 0.0, 0.0), True
         for k in range(steps):
             p = compose(p, (v, 0, math.radians(w1 if k < steps // 2 else w2)))
-            inside &= -1.6 < p[0] < 3.6 and -2.1 < p[1] < 2.1 and not (1.1 < p[0] < 2.7 and -2.0 < p[1] < -0.4)
+            inside &= (
+                -1.6 < p[0] < 3.6 and -2.1 < p[1] < 2.1 and not (1.1 < p[0] < 2.7 and -2.0 < p[1] < -0.4)
+            )
         if inside:
             break
     ks, kr, slip = rng.uniform(1.03, 1.12), rng.uniform(1.05, 1.15), rng.uniform(0.0, 0.004)
@@ -187,7 +191,9 @@ def _cbf_trial(seed: int) -> dict:
     t_hat = np.array([-n_hat[1], n_hat[0]])
     wall = d0 * n_hat + np.outer(np.linspace(-2.5, 2.5, 120), t_hat)
     posts = [rng.uniform([0.6, -1.5], [3.0, 1.5]) for _ in range(int(rng.integers(0, 5)))]
-    pts_w = np.vstack([wall] + [p + 0.05 * np.c_[np.cos(a), np.sin(a)] for p in posts for a in [np.linspace(0, 6.28, 12)]])
+    pts_w = np.vstack(
+        [wall] + [p + 0.05 * np.c_[np.cos(a), np.sin(a)] for p in posts for a in [np.linspace(0, 6.28, 12)]]
+    )
     x = np.zeros(3)
     min_clear = np.inf
     for _ in range(600):  # 30 s at 20 Hz
@@ -203,7 +209,12 @@ def _cbf_trial(seed: int) -> dict:
         clear = min(np.hypot(*(pts_w - front).T).min(), np.hypot(*(pts_w - rear).T).min()) - c.r
         min_clear = min(min_clear, clear)
     travelled = float(np.hypot(*x[:2]))
-    return {"min_clear": float(min_clear), "margin": c.margin, "travel": travelled, "collide": bool(min_clear < 0)}
+    return {
+        "min_clear": float(min_clear),
+        "margin": c.margin,
+        "travel": travelled,
+        "collide": bool(min_clear < 0),
+    }
 
 
 def _steps_trial(seed: int) -> dict:
@@ -312,7 +323,12 @@ def _scenario(kind: str, rng) -> list[dict]:
         ramp(st, end, rng.uniform(0.3, 0.7))
         hold(end, 8)
     elif kind == "bend":
-        end = {**st, "inclination": rng.uniform(55, 85), "hip_height": rng.uniform(0.75, 0.9), "torso_len": torso * 0.6}
+        end = {
+            **st,
+            "inclination": rng.uniform(55, 85),
+            "hip_height": rng.uniform(0.75, 0.9),
+            "torso_len": torso * 0.6,
+        }
         ramp(st, end, rng.uniform(0.5, 1.2))
         hold(end, rng.uniform(1, 4))
         ramp(end, st, 1.0)
@@ -397,7 +413,11 @@ def _run_fall(frames: list[dict], gate: bool, cfg: dict) -> dict:
             first_check = t
         if ch and ch[0] == ALARM:
             alarm = True
-    return {"check": first_check is not None, "alarm": alarm, "latency": None if first_check is None or onset is None else first_check - onset}
+    return {
+        "check": first_check is not None,
+        "alarm": alarm,
+        "latency": None if first_check is None or onset is None else first_check - onset,
+    }
 
 
 def _fall_trial(args) -> dict:
@@ -417,7 +437,9 @@ def _fall_trial(args) -> dict:
 
 
 def exp_fall(n: int, pool) -> dict:
-    jobs = [(k, 5000 + 97 * i + j) for j, k in enumerate(FALL_KINDS + ADL_KINDS + EGO_KINDS) for i in range(n)]
+    jobs = [
+        (k, 5000 + 97 * i + j) for j, k in enumerate(FALL_KINDS + ADL_KINDS + EGO_KINDS) for i in range(n)
+    ]
     r = list(pool.map(_fall_trial, jobs, chunksize=20))
     out = {}
     for k in FALL_KINDS + ADL_KINDS + EGO_KINDS:
@@ -493,7 +515,9 @@ def _graph_room(args) -> dict:
     for gt in gts:
         if gt["label"] in ("chair", "sofa", "bed"):
             hip = gt["top"] + rng.uniform(0.0, 0.2)
-            ctx = g.context(np.array([gt["cx"], gt["cy"], hip + 0.3]), hip, None, lying=gt["label"] != "chair")
+            ctx = g.context(
+                np.array([gt["cx"], gt["cy"], hip + 0.3]), hip, None, lying=gt["label"] != "chair"
+            )
             sn += 1
             sok += ctx["support"] == gt["label"]
     for _ in range(3):
@@ -505,8 +529,13 @@ def _graph_room(args) -> dict:
         sn += 1
         sok += ctx["support"] == "floor"
     return {
-        "gt": len(gts), "found": found, "correct": correct, "pred": len(big),
-        "pred_ok": sum(1 for i in big if i in used), "sup_n": sn, "sup_ok": sok,
+        "gt": len(gts),
+        "found": found,
+        "correct": correct,
+        "pred": len(big),
+        "pred_ok": sum(1 for i in big if i in used),
+        "sup_n": sn,
+        "sup_ok": sok,
     }
 
 
@@ -518,8 +547,12 @@ def _ratio_ci(rooms, num, den, seed=0):
     for _ in range(4000):
         i = rng.integers(0, len(a), len(a))
         bs.append(a[i].sum() / max(1, b[i].sum()))
-    return {"value": a.sum() / b.sum(), "k": int(a.sum()), "n": int(b.sum()),
-            "ci95": [float(np.percentile(bs, 2.5)), float(np.percentile(bs, 97.5))]}
+    return {
+        "value": a.sum() / b.sum(),
+        "k": int(a.sum()),
+        "n": int(b.sum()),
+        "ci95": [float(np.percentile(bs, 2.5)), float(np.percentile(bs, 97.5))],
+    }
 
 
 def exp_graph(n: int, pool) -> dict:
@@ -572,17 +605,27 @@ def field(sessions: list[Path], ego_dps: float = 8.0) -> dict:
             else:
                 im_s += 1
         rows = list(csv.DictReader(open(sd / "metrics.csv", newline="")))
-        reba = np.array([float(r["reba"]) for r in rows if r["present"] == "1" and r["reba"] not in ("", None)])
-        rula = np.array([float(r["rula"]) for r in rows if r["present"] == "1" and r["rula"] not in ("", None)])
-        per.append({
-            "session": sd.name, "exp_moving_min": em, "exp_still_min": es, "imp_moving": im_m, "imp_still": im_s,
-            "reba_n": len(reba),
-            "reba_mean": float(reba.mean()) if len(reba) else None,
-            "reba_ci95": block_boot_ci(reba, 45) if len(reba) else None,
-            "rula_mean": float(rula.mean()) if len(rula) else None,
-            "rula_ci95": block_boot_ci(rula, 45) if len(rula) else None,
-            "reba_high_frac": float((reba >= 8).mean()) if len(reba) else None,
-        })
+        reba = np.array(
+            [float(r["reba"]) for r in rows if r["present"] == "1" and r["reba"] not in ("", None)]
+        )
+        rula = np.array(
+            [float(r["rula"]) for r in rows if r["present"] == "1" and r["rula"] not in ("", None)]
+        )
+        per.append(
+            {
+                "session": sd.name,
+                "exp_moving_min": em,
+                "exp_still_min": es,
+                "imp_moving": im_m,
+                "imp_still": im_s,
+                "reba_n": len(reba),
+                "reba_mean": float(reba.mean()) if len(reba) else None,
+                "reba_ci95": block_boot_ci(reba, 45) if len(reba) else None,
+                "rula_mean": float(rula.mean()) if len(rula) else None,
+                "rula_ci95": block_boot_ci(rula, 45) if len(rula) else None,
+                "reba_high_frac": float((reba >= 8).mean()) if len(reba) else None,
+            }
+        )
         imp_mov += im_m
         imp_still += im_s
         exp_mov += em
@@ -594,9 +637,15 @@ def field(sessions: list[Path], ego_dps: float = 8.0) -> dict:
     lo, hi = stats.binomtest(imp_mov, n, p0).proportion_ci(0.95, method="exact")
     to_rr = lambda p: (p / (1 - p)) * (exp_still / exp_mov) if p < 1 else float("inf")  # noqa: E731
     rr = {
-        "imp_moving": imp_mov, "imp_still": imp_still, "exp_moving_min": exp_mov, "exp_still_min": exp_still,
-        "rate_moving_per_min": imp_mov / exp_mov, "rate_still_per_min": imp_still / exp_still,
-        "rate_ratio": (imp_mov / exp_mov) / (imp_still / exp_still), "ci95": [to_rr(lo), to_rr(hi)], "p": float(bt.pvalue),
+        "imp_moving": imp_mov,
+        "imp_still": imp_still,
+        "exp_moving_min": exp_mov,
+        "exp_still_min": exp_still,
+        "rate_moving_per_min": imp_mov / exp_mov,
+        "rate_still_per_min": imp_still / exp_still,
+        "rate_ratio": (imp_mov / exp_mov) / (imp_still / exp_still),
+        "ci95": [to_rr(lo), to_rr(hi)],
+        "p": float(bt.pvalue),
     }
     # speech relay: faithful relays before (plain prompt, S1) and after rules + role check (S2-S6), from the logs
     relay = {"before": [2, 9], "after": [7, 9]}

@@ -1,6 +1,6 @@
 """Figure for the statistical validation (paper Fig. "stats"), from statistical_validation.py's JSON.
 
-    uv run python scripts/plot_statistics.py stats.json stats.pdf
+uv run python scripts/plot_statistics.py stats.json stats.pdf
 """
 
 from __future__ import annotations
@@ -18,12 +18,26 @@ from scipy import stats
 INK, MUTE, GRID = "#0b0b0b", "#52514e", "#e2e1dc"
 C1, C2, C3, C4 = "#2a78d6", "#eb6834", "#1baf7a", "#6250d6"  # reference categorical slots 1, 2, 3, 7
 
-plt.rcParams.update({
-    "font.family": "serif", "font.size": 6.5, "axes.titlesize": 6.8, "axes.labelsize": 6.5,
-    "xtick.labelsize": 6, "ytick.labelsize": 6, "legend.fontsize": 5.8, "axes.linewidth": 0.5,
-    "axes.edgecolor": MUTE, "xtick.color": MUTE, "ytick.color": MUTE, "axes.labelcolor": INK,
-    "xtick.major.width": 0.5, "ytick.major.width": 0.5, "xtick.major.size": 2, "ytick.major.size": 2,
-})
+plt.rcParams.update(
+    {
+        "font.family": "serif",
+        "font.size": 6.5,
+        "axes.titlesize": 6.8,
+        "axes.labelsize": 6.5,
+        "xtick.labelsize": 6,
+        "ytick.labelsize": 6,
+        "legend.fontsize": 5.8,
+        "axes.linewidth": 0.5,
+        "axes.edgecolor": MUTE,
+        "xtick.color": MUTE,
+        "ytick.color": MUTE,
+        "axes.labelcolor": INK,
+        "xtick.major.width": 0.5,
+        "ytick.major.width": 0.5,
+        "xtick.major.size": 2,
+        "ytick.major.size": 2,
+    }
+)
 
 
 def poisson_ci(k, t):
@@ -59,14 +73,28 @@ def main(src: str, dst: str) -> None:
     a.set_xlim(-0.5, 1.5)
     a.set_ylabel("final position error (cm)")
     a.set_title(f"(a) Localization ({len(r)} runs)", loc="left")
-    a.text(0.5, 0.55, f"median\n{np.median(o):.0f} → {np.median(s):.1f} cm", transform=a.transAxes, ha="center", color=INK)
+    a.text(
+        0.5,
+        0.55,
+        f"median\n{np.median(o):.0f} → {np.median(s):.1f} cm",
+        transform=a.transAxes,
+        ha="center",
+        color=INK,
+    )
     style(a)
 
     # (b) CBF: ECDF of the closest approach relative to the safety margin
     v = np.sort([100 * (x["min_clear"] - x["margin"]) for x in d["cbf"]["raw_velocity"]])
     st = np.sort([100 * x["worst_slack"] for x in d["cbf"]["raw_steps"]])
     for arr, col, lab in ((v, C1, "velocity"), (st, C3, "steps")):
-        b.step(arr, np.arange(1, len(arr) + 1) / len(arr), where="post", color=col, lw=1.0, label=f"{lab} ({len(arr)})")
+        b.step(
+            arr,
+            np.arange(1, len(arr) + 1) / len(arr),
+            where="post",
+            color=col,
+            lw=1.0,
+            label=f"{lab} ({len(arr)})",
+        )
     b.axvline(0, color=MUTE, lw=0.5, ls="--")
     b.text(0.25, 0.97, "margin", color=MUTE, va="top", ha="left")
     b.set_xlim(-4, 8)
@@ -80,7 +108,9 @@ def main(src: str, dst: str) -> None:
     f = d["fall"]
     sens = f["all_falls"]["on"]
     vers = [("none", "deployed"), ("off", "+debounce"), ("legacy", "+ego gate"), ("on", "both")]
-    for gi, (grp, col, lab) in enumerate((("all_adl", C2, "daily activities"), ("all_ego", C4, "camera motion"))):
+    for gi, (grp, col, lab) in enumerate(
+        (("all_adl", C2, "daily activities"), ("all_ego", C4, "camera motion"))
+    ):
         for vi, (k, _) in enumerate(vers):
             x = f[grp][k]
             y = vi + (gi - 0.5) * 0.28
@@ -98,14 +128,20 @@ def main(src: str, dst: str) -> None:
 
     # (e) field sessions: impact rate with the camera still vs turning (exact Poisson 95% CI)
     rr = d["field"]["impact_rate"]
-    for i, (k, t, col, _lab) in enumerate(((rr["imp_still"], rr["exp_still_min"], C1, "still"),
-                                          (rr["imp_moving"], rr["exp_moving_min"], C2, "turning > 8°/s"))):
+    for i, (k, t, col, _lab) in enumerate(
+        (
+            (rr["imp_still"], rr["exp_still_min"], C1, "still"),
+            (rr["imp_moving"], rr["exp_moving_min"], C2, "turning > 8°/s"),
+        )
+    ):
         lo, hi = poisson_ci(k, t)
         e.bar(i, k / t, width=0.5, color=col, zorder=2)
         e.plot([i, i], [lo, hi], color=INK, lw=0.7, zorder=3)
         e.text(i, hi + 0.12, f"{k}/{t:.0f} min", ha="center", va="bottom", color=INK)
     for s_ in d["field"]["sessions"]:
-        for i, (k, t) in enumerate(((s_["imp_still"], s_["exp_still_min"]), (s_["imp_moving"], s_["exp_moving_min"]))):
+        for i, (k, t) in enumerate(
+            ((s_["imp_still"], s_["exp_still_min"]), (s_["imp_moving"], s_["exp_moving_min"]))
+        ):
             if t > 1.0:
                 e.scatter(i + 0.38, k / t, s=4, color=MUTE, lw=0, zorder=3)
     e.set_xticks([0, 1], ["still", "turning"])

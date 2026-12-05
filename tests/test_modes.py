@@ -203,7 +203,8 @@ def test_voice_relay_stt_llm_tts_and_partials():
     assert any(n.get("partial") for n in notes)  # live partial transcript while talking
     assert notes[-1]["state"] == "spoken" and notes[-1]["heard"] == "dile que se siente derecho"
     assert (
-        "norteño" in llm.messages[0]["content"] and "dile que se siente derecho" in llm.messages[-1]["content"]
+        "norteño" in llm.messages[0]["content"]
+        and "dile que se siente derecho" in llm.messages[-1]["content"]
     )
     assert events[-1]["kind"] == "expert" and events[-1]["source"] == "llm"
 

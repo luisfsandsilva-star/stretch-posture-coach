@@ -71,7 +71,9 @@ def block_ci(x, block=10, n=2000, seed=0):
     rng = np.random.default_rng(seed)
     nb = int(math.ceil(len(x) / block))
     starts = np.arange(len(x) - block + 1)
-    b = [np.concatenate([x[s : s + block] for s in rng.choice(starts, nb)])[: len(x)].mean() for _ in range(n)]
+    b = [
+        np.concatenate([x[s : s + block] for s in rng.choice(starts, nb)])[: len(x)].mean() for _ in range(n)
+    ]
     return [float(np.percentile(b, 2.5)), float(np.percentile(b, 97.5))]
 
 
@@ -102,13 +104,17 @@ def detector_votes(sd: Path, g: SceneGraph, frames: list, model, stride: int, co
         depth = cv2.imread(str(dp), cv2.IMREAD_UNCHANGED).astype(float) / 1000.0
         n_img += 1
         res = model.predict(img, conf=conf, verbose=False)[0]
-        for cls, _conf, xyxy in zip(res.boxes.cls.tolist(), res.boxes.conf.tolist(), res.boxes.xyxy.tolist(), strict=True):
+        for cls, _conf, xyxy in zip(
+            res.boxes.cls.tolist(), res.boxes.conf.tolist(), res.boxes.xyxy.tolist(), strict=True
+        ):
             name = model.names[int(cls)]
             if name not in FURN:
                 continue
             n_det += 1
             x0, y0, x1, y1 = xyxy
-            xyz = backproject_box((x0, y0, x1 - x0, y1 - y0), depth, fr["intr"], np.array(fr["T_map_cam"]), img.shape)
+            xyz = backproject_box(
+                (x0, y0, x1 - x0, y1 - y0), depth, fr["intr"], np.array(fr["T_map_cam"]), img.shape
+            )
             if xyz is None:
                 continue
             o, _ = g.nearest_object(xyz, max_d=0.35)
@@ -124,16 +130,25 @@ def detector_votes(sd: Path, g: SceneGraph, frames: list, model, stride: int, co
         top, k = v.most_common(1)[0]
         if k < 0.6 * sum(v.values()):
             continue
-        rows.append({"geometric": o.attrs.get("geometric", o.label), "detector": top, "votes": int(sum(v.values()))})
+        rows.append(
+            {"geometric": o.attrs.get("geometric", o.label), "detector": top, "votes": int(sum(v.values()))}
+        )
         if gl is not None:
             geo.append(gl)
             det.append(top)
     furn = [o for o in g.objects if GEOM.get(o.attrs.get("geometric", o.label))]
     covered = sum(1 for o in furn if sum(votes[id(o)].values()) >= 2)
-    other = [r for r in rows if GEOM.get(r["geometric"]) is None]  # detector furniture on an object we left generic
+    other = [
+        r for r in rows if GEOM.get(r["geometric"]) is None
+    ]  # detector furniture on an object we left generic
     return {
-        "images": n_img, "detections": n_det, "assigned": n_assigned,
-        "geo": geo, "det": det, "furniture_objects": len(furn), "covered": covered,
+        "images": n_img,
+        "detections": n_det,
+        "assigned": n_assigned,
+        "geo": geo,
+        "det": det,
+        "furniture_objects": len(furn),
+        "covered": covered,
         "detector_furniture_on_generic": Counter(r["geometric"] for r in other),
     }
 
@@ -192,11 +207,14 @@ def benefit(sd: Path, g: SceneGraph, frames: list) -> dict:
         near = ctx["near"][0] if ctx["near"] else None
         at = ctx.get("at")
         lab_near = near["id"].rsplit("_", 1)[0] if near else None
-        checks.append({
-            "occluded": bool(ctx.get("occluder_id")),
-            "at_seat_or_table": (lab_near in ("chair", "sofa", "bench", "table") and near["d"] <= 0.6) or bool(at),
-            "named": near is not None,
-        })
+        checks.append(
+            {
+                "occluded": bool(ctx.get("occluder_id")),
+                "at_seat_or_table": (lab_near in ("chair", "sofa", "bench", "table") and near["d"] <= 0.6)
+                or bool(at),
+                "named": near is not None,
+            }
+        )
     # posture per keyframe and where the person was
     rr = list(csv.DictReader(open(sd / "metrics.csv", newline="")))
     num = lambda v: float(v) if v not in ("", None) else np.nan  # noqa: E731
@@ -250,25 +268,48 @@ def main():
         all_geo += dv["geo"]
         all_det += dv["det"]
         res["sessions"][nm] = {
-            "objects": len(g.objects), "summary": g.summary(),
+            "objects": len(g.objects),
+            "summary": g.summary(),
             "detector": {k: v for k, v in dv.items() if k not in ("geo", "det")},
-            "agree": int(sum(x == y for x, y in zip(dv["geo"], dv["det"], strict=True))), "n_compared": len(dv["geo"]),
-            "checks": bn["checks"], "samples": bn["samples"],
+            "agree": int(sum(x == y for x, y in zip(dv["geo"], dv["det"], strict=True))),
+            "n_compared": len(dv["geo"]),
+            "checks": bn["checks"],
+            "samples": bn["samples"],
         }
-        print(nm, len(g.objects), dv["images"], dv["detections"], len(dv["geo"]),
-              res["sessions"][nm]["agree"], flush=True)
+        print(
+            nm,
+            len(g.objects),
+            dv["images"],
+            dv["detections"],
+            len(dv["geo"]),
+            res["sessions"][nm]["agree"],
+            flush=True,
+        )
     # 1. pooled agreement
     agree = int(sum(x == y for x, y in zip(all_geo, all_det, strict=True)))
-    conf = {f"{x}->{y}": int(sum(1 for p, q in zip(all_geo, all_det, strict=True) if p == x and q == y))
-            for x in CLASSES for y in CLASSES}
-    per_class = {c: {"n": sum(1 for x in all_geo if x == c),
-                     "agree": sum(1 for x, y in zip(all_geo, all_det, strict=True) if x == c and y == c)} for c in CLASSES}
+    conf = {
+        f"{x}->{y}": int(sum(1 for p, q in zip(all_geo, all_det, strict=True) if p == x and q == y))
+        for x in CLASSES
+        for y in CLASSES
+    }
+    per_class = {
+        c: {
+            "n": sum(1 for x in all_geo if x == c),
+            "agree": sum(1 for x, y in zip(all_geo, all_det, strict=True) if x == c and y == c),
+        }
+        for c in CLASSES
+    }
     for c in CLASSES:
         per_class[c]["ci95"] = wilson(per_class[c]["agree"], per_class[c]["n"])
     res["agreement"] = {
-        "n": len(all_geo), "agree": agree, "rate": agree / max(1, len(all_geo)), "ci95": wilson(agree, len(all_geo)),
-        "kappa": kappa(all_geo, all_det, CLASSES), "kappa_ci95": kappa_ci(all_geo, all_det, CLASSES),
-        "confusion": conf, "per_class": per_class,
+        "n": len(all_geo),
+        "agree": agree,
+        "rate": agree / max(1, len(all_geo)),
+        "ci95": wilson(agree, len(all_geo)),
+        "kappa": kappa(all_geo, all_det, CLASSES),
+        "kappa_ci95": kappa_ci(all_geo, all_det, CLASSES),
+        "confusion": conf,
+        "per_class": per_class,
     }
     # 2. repeatability against the reference session (all transforms map into the reference frame)
     gref, Pref = G[a.ref]
@@ -284,8 +325,12 @@ def main():
         g, P = G[s]
         Pw = (T[:3, :3] @ P.T).T + T[:3, 3]
         r = repeatability(ref_boxes, furniture_boxes(g, T), Pw)
-        rep_rows[nm] = {"seen": r["seen"], "found": r["found"], "label_agree": int(sum(x == y for x, y in zip(r["a"], r["b"], strict=True))),
-                        "inliers": align.get(s + "#score")}
+        rep_rows[nm] = {
+            "seen": r["seen"],
+            "found": r["found"],
+            "label_agree": int(sum(x == y for x, y in zip(r["a"], r["b"], strict=True))),
+            "inliers": align.get(s + "#score"),
+        }
         A += r["a"]
         B += r["b"]
         seen += r["seen"]
@@ -293,9 +338,17 @@ def main():
     la = int(sum(x == y for x, y in zip(A, B, strict=True)))
     labs = CLASSES + ["cabinet"]
     res["repeatability"] = {
-        "pairs": rep_rows, "seen": seen, "found": found, "found_rate": found / max(1, seen), "found_ci95": wilson(found, seen),
-        "matched": len(A), "label_agree": la, "label_rate": la / max(1, len(A)), "label_ci95": wilson(la, len(A)),
-        "kappa": kappa(A, B, labs), "kappa_ci95": kappa_ci(A, B, labs),
+        "pairs": rep_rows,
+        "seen": seen,
+        "found": found,
+        "found_rate": found / max(1, seen),
+        "found_ci95": wilson(found, seen),
+        "matched": len(A),
+        "label_agree": la,
+        "label_rate": la / max(1, len(A)),
+        "label_ci95": wilson(la, len(A)),
+        "kappa": kappa(A, B, labs),
+        "kappa_ci95": kappa_ci(A, B, labs),
     }
     # 3. benefit
     ch = [c for s in res["sessions"].values() for c in s["checks"]]
@@ -304,8 +357,15 @@ def main():
     occl = sum(c["occluded"] for c in ch)
     seat = sum(c["at_seat_or_table"] for c in ch)
     expl = sum(c["occluded"] or c["at_seat_or_table"] for c in ch)
-    res["checks"] = {"n": n, "named": named, "named_ci95": wilson(named, n), "occluded": occl, "at_seat_or_table": seat,
-                     "explained": expl, "explained_ci95": wilson(expl, n)}
+    res["checks"] = {
+        "n": n,
+        "named": named,
+        "named_ci95": wilson(named, n),
+        "occluded": occl,
+        "at_seat_or_table": seat,
+        "explained": expl,
+        "explained_ci95": wilson(expl, n),
+    }
     post = {}
     for nm, s in res["sessions"].items():
         sm = sorted(s["samples"], key=lambda x: x["t"])
@@ -318,15 +378,21 @@ def main():
             if c >= 15:
                 hot.append({"object": k, "n": c, "mean": float(np.mean(v)), "ci95": block_ci(v, 5)})
         post[nm] = {
-            "n": len(sm), "furniture_n": len(fur), "floor_n": len(flo),
-            "furniture_mean": float(np.mean(fur)) if fur else None, "furniture_ci95": block_ci(fur) if fur else None,
-            "floor_mean": float(np.mean(flo)) if flo else None, "floor_ci95": block_ci(flo) if flo else None,
+            "n": len(sm),
+            "furniture_n": len(fur),
+            "floor_n": len(flo),
+            "furniture_mean": float(np.mean(fur)) if fur else None,
+            "furniture_ci95": block_ci(fur) if fur else None,
+            "floor_mean": float(np.mean(flo)) if flo else None,
+            "floor_ci95": block_ci(flo) if flo else None,
             "hotspots": sorted(hot, key=lambda h: -h["mean"]),
         }
     res["posture"] = post
     for s in res["sessions"].values():
         s.pop("samples")
-    json.dump(res, open(a.out, "w"), indent=1, default=lambda o: dict(o) if isinstance(o, Counter) else float(o))
+    json.dump(
+        res, open(a.out, "w"), indent=1, default=lambda o: dict(o) if isinstance(o, Counter) else float(o)
+    )
     print(json.dumps({k: res[k] for k in ("agreement", "repeatability", "checks")}, indent=1, default=str))
     print(json.dumps(post, indent=1, default=str)[:3000])
 

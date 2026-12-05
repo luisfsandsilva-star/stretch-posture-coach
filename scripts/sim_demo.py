@@ -53,7 +53,9 @@ class Recorder:
 
     def ev(self, kind: str, **d) -> None:
         with self.lock:
-            self.events.write(json.dumps({"t": time.monotonic(), "kind": kind, **d}, ensure_ascii=False) + "\n")
+            self.events.write(
+                json.dumps({"t": time.monotonic(), "kind": kind, **d}, ensure_ascii=False) + "\n"
+            )
             self.events.flush()
 
     def tts(self, text: str, who: str, lang: str) -> tuple[str, float]:
@@ -62,8 +64,12 @@ class Recorder:
             path = self.out / "audio" / f"{self.n_audio:03d}_{who}.wav"
         voice = VOICES[who][lang]
         rate = "160" if who == "robot" else "170"
-        subprocess.run([shutil.which("espeak-ng"), "-v", voice, "-s", rate, "-w", str(path), text], check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(
+            [shutil.which("espeak-ng"), "-v", voice, "-s", rate, "-w", str(path), text],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         with wave.open(str(path)) as w:
             dur = w.getnframes() / w.getframerate()
         return str(path), dur
@@ -99,8 +105,19 @@ class Operator:
 
         url = f"https://127.0.0.1:{cfg['vr'].get('port', 8443)}/"
         self.proc = subprocess.Popen(
-            [python, str(Path(__file__).with_name("vr_operator.py")), "--url", url, "--out", str(out / "vrview")],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(out / "vr_client.log", "w"), text=True)
+            [
+                python,
+                str(Path(__file__).with_name("vr_operator.py")),
+                "--url",
+                url,
+                "--out",
+                str(out / "vrview"),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=open(out / "vr_client.log", "w"),
+            text=True,
+        )
         self.q: queue.Queue = queue.Queue()
         threading.Thread(target=self._read, daemon=True).start()
         first = self.q.get(timeout=120)
@@ -135,26 +152,44 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="/tmp/demo")
     ap.add_argument("--quick", action="store_true", help="short run to test the scenario")
-    ap.add_argument("--vr-client", default="", help="python with playwright: run the real headset client "
-                    "(scripts/vr_operator.py) as the operator and record its view")
+    ap.add_argument(
+        "--vr-client",
+        default="",
+        help="python with playwright: run the real headset client "
+        "(scripts/vr_operator.py) as the operator and record its view",
+    )
     a = ap.parse_args()
     out = Path(a.out)
     if out.exists():
         shutil.rmtree(out)
     rec = Recorder(out)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s",
-                        handlers=[logging.FileHandler(out / "run.log"), logging.StreamHandler()])
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(name)s %(message)s",
+        handlers=[logging.FileHandler(out / "run.log"), logging.StreamHandler()],
+    )
     for noisy in ("ultralytics", "urllib3", "websockets", "asyncio"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
-    cfg = load_config(overrides={
-        "ui": {"language": "en"}, "llm": {"enabled": False}, "speech": {"engine": "print"},
-        "display": {"stream": False, "window": False}, "logging": {"sessions_dir": str(out / "sessions")},
-        "camera": {"height_m": 1.322}, "lidar": {"min_range_m": 0.3},
-        "vr": {"enabled": True}, "voice": {"enabled": False}, "teleop": {"pin": "000000"},
-        "thresholds": {"hold_s": 3}, "coach": {"min_interval_s": 14, "repeat_interval_s": 60},
-        "scene": {"record_hz": 4},
-    })
-    est = make_estimator(cfg)  # before the simulator: torch must not load triton after the OSMesa context exists
+    cfg = load_config(
+        overrides={
+            "ui": {"language": "en"},
+            "llm": {"enabled": False},
+            "speech": {"engine": "print"},
+            "display": {"stream": False, "window": False},
+            "logging": {"sessions_dir": str(out / "sessions")},
+            "camera": {"height_m": 1.322},
+            "lidar": {"min_range_m": 0.3},
+            "vr": {"enabled": True},
+            "voice": {"enabled": False},
+            "teleop": {"pin": "000000"},
+            "thresholds": {"hold_s": 3},
+            "coach": {"min_interval_s": 14, "repeat_interval_s": 60},
+            "scene": {"record_hz": 4},
+        }
+    )
+    est = make_estimator(
+        cfg
+    )  # before the simulator: torch must not load triton after the OSMesa context exists
     from stretch_posture_coach.mujoco_sim import MujocoStretchSim, SimCamera, SimStretch
 
     poses = [
@@ -279,7 +314,9 @@ def main() -> None:
             rec.ev("phase", name="ppas", speed=1.0)
             if op is not None:
                 r = op.send({"op": "ppas", "values": [4, 2, 3, 1]}, timeout=60)
-                rec.ev("panel", label="Registrar PPAS → 4 · 2 · 3 · manual", msg={"cmd": "ppas"}, ok=r.get("ok"))
+                rec.ev(
+                    "panel", label="Registrar PPAS → 4 · 2 · 3 · manual", msg={"cmd": "ppas"}, ok=r.get("ok")
+                )
             else:
                 press("PPAS", {"cmd": "ppas_start"})
                 for d in (4, 2, 3, 1):
@@ -358,8 +395,13 @@ def main() -> None:
         last["present"] = bool(asm.present)
         if p.coach.last_message != msg0 and p.fsm.mode.value == "autonomous" and asm.present:
             last["tips"] += 1
-        status = {"fps": 0, "last_message": p.coach.last_message, "tilt_deg": "",
-                  "follow": p.follow_state, "follow_enabled": False}
+        status = {
+            "fps": 0,
+            "last_message": p.coach.last_message,
+            "tilt_deg": "",
+            "follow": p.follow_state,
+            "follow_enabled": False,
+        }
         vis = draw(fr, pose, asm, cfg["thresholds"], status, p.min_vis)
         k += 1
         cv2.imwrite(str(out / "headcam" / f"{k:06d}.jpg"), vis, [cv2.IMWRITE_JPEG_QUALITY, 90])
@@ -370,12 +412,21 @@ def main() -> None:
             circ = [list(map(float, c[:3])) for c in p.world.cbf.circles()]
         except Exception:
             pass
-        row = {"t": time.monotonic(), "k": k, "mode": mode(), "lang": p.lang, "present": bool(asm.present),
-               "rula": (asm.rula or {}).get("score") if asm.present else None,
-               "reba": (asm.reba or {}).get("score") if asm.present else None,
-               "postural": st, "coach": p.coach.last_message, "fall": bool(p.fall.active),
-               "teleop": {kk: tel.get(kk) for kk in ("active", "v", "w", "note", "barrier")},
-               "circles": circ, "collisions": len(getattr(s, "collisions", []) or [])}
+        row = {
+            "t": time.monotonic(),
+            "k": k,
+            "mode": mode(),
+            "lang": p.lang,
+            "present": bool(asm.present),
+            "rula": (asm.rula or {}).get("score") if asm.present else None,
+            "reba": (asm.reba or {}).get("score") if asm.present else None,
+            "postural": st,
+            "coach": p.coach.last_message,
+            "fall": bool(p.fall.active),
+            "teleop": {kk: tel.get(kk) for kk in ("active", "v", "w", "note", "barrier")},
+            "circles": circ,
+            "collisions": len(getattr(s, "collisions", []) or []),
+        }
         rec.steps.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
         if k % 30 == 0:
             rec.steps.flush()
@@ -388,9 +439,14 @@ def main() -> None:
     time.sleep(0.5)
     with s.lock:
         R = list(s.recording)
-    np.savez_compressed(out / "states.npz", t_sim=np.array([r[0] for r in R]), wall=np.array([r[1] for r in R]),
-                        qpos=np.array([r[2] for r in R]), mocap_pos=np.array([r[3] for r in R]),
-                        mocap_quat=np.array([r[4] for r in R]))
+    np.savez_compressed(
+        out / "states.npz",
+        t_sim=np.array([r[0] for r in R]),
+        wall=np.array([r[1] for r in R]),
+        qpos=np.array([r[2] for r in R]),
+        mocap_pos=np.array([r[3] for r in R]),
+        mocap_quat=np.array([r[4] for r in R]),
+    )
     s.close()
     rec.steps.close()
     rec.events.close()

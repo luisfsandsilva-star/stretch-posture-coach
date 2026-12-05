@@ -158,8 +158,11 @@ class Speaker:
         v = (self.cfg.get("voices") or {}).get(lang)
         if not v or not self.enabled:
             return
-        cfg = {**self.cfg, "piper_voice": v.get("piper", self.cfg.get("piper_voice")),
-               "espeak_voice": v.get("espeak", self.cfg.get("espeak_voice"))}
+        cfg = {
+            **self.cfg,
+            "piper_voice": v.get("piper", self.cfg.get("piper_voice")),
+            "espeak_voice": v.get("espeak", self.cfg.get("espeak_voice")),
+        }
         try:
             engine = make_engine(cfg)
         except Exception as e:

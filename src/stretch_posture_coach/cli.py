@@ -191,7 +191,9 @@ def run(
     if follow:
         cfg["follow"]["enabled"] = True
         cfg["robot"]["enabled"] = True
-    _choose_language(cfg, lang or (language if language and language.lower()[:2] in ("en", "es", "sp") else None))
+    _choose_language(
+        cfg, lang or (language if language and language.lower()[:2] in ("en", "es", "sp") else None)
+    )
     _localize(cfg, norteno)
     if calibrate_first:
         from .pipeline import calibrate as do_calibrate
@@ -243,7 +245,9 @@ def sim(
     _choose_language(cfg, lang)
     _localize(cfg)
     os.environ.setdefault("MUJOCO_GL", "egl" if not os.environ.get("DISPLAY") else "glfw")
-    os.environ.setdefault("PYOPENGL_PLATFORM", os.environ["MUJOCO_GL"] if os.environ["MUJOCO_GL"] != "glfw" else "")
+    os.environ.setdefault(
+        "PYOPENGL_PLATFORM", os.environ["MUJOCO_GL"] if os.environ["MUJOCO_GL"] != "glfw" else ""
+    )
     from .pipeline import make_estimator
 
     estimator = make_estimator(cfg)  # before MuJoCo: torch's lazy imports must not meet the GL context
@@ -897,13 +901,23 @@ def scene_graph_cmd(
         typer.echo("No sessions found.")
         raise typer.Exit(1)
     model = default_detector_path()
-    g = build_scene_graph(session, cfg.get("scene_graph", {}), str(model) if detector and model.exists() else None)
+    g = build_scene_graph(
+        session, cfg.get("scene_graph", {}), str(model) if detector and model.exists() else None
+    )
     if g is None:
         typer.echo("No scene map in this session (run `posture-coach report` first).")
         raise typer.Exit(1)
     typer.echo(g["description"])
-    typer.echo(json.dumps({"objects": g["summary"], "relations": len(g["edges"]),
-                           "posture_by_object": dict(list(g["posture_by_object"].items())[:8])}, indent=2))
+    typer.echo(
+        json.dumps(
+            {
+                "objects": g["summary"],
+                "relations": len(g["edges"]),
+                "posture_by_object": dict(list(g["posture_by_object"].items())[:8]),
+            },
+            indent=2,
+        )
+    )
     typer.echo(f"\nWritten to {Path(session) / 'scene' / 'scene_graph.json'}")
 
 
@@ -937,9 +951,13 @@ def download_models_cmd(
     try:
         from .scenegraph import download_detector
 
-        typer.echo(f"scene-graph object detector: {download_detector(models_dir / 'efficientdet_lite0.tflite')}")
+        typer.echo(
+            f"scene-graph object detector: {download_detector(models_dir / 'efficientdet_lite0.tflite')}"
+        )
     except Exception as e:
-        typer.echo(f"warning: object detector download failed ({e}); scene graph uses geometric labels", err=True)
+        typer.echo(
+            f"warning: object detector download failed ({e}); scene graph uses geometric labels", err=True
+        )
     if not skip_stt:
         try:
             from .voice import WhisperTranscriber

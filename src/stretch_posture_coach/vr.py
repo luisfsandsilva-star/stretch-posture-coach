@@ -413,7 +413,9 @@ class VRServer:
         self.on_ack = None  # callable(who): a viewer acknowledged the fall alarm
         self.snapshot_provider = None  # callable() -> jpeg bytes | None
         self.on_end_session = None  # callable(who) -> dict
-        self.on_command = None  # callable(msg, who) -> dict: postural / PPAS / language buttons in the headset
+        self.on_command = (
+            None  # callable(msg, who) -> dict: postural / PPAS / language buttons in the headset
+        )
         self.last_report: dict | None = None
         self._aux: list[AuxCamera] = []
         self._aux_started = False

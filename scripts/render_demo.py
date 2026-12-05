@@ -33,20 +33,31 @@ SR = 22050
 
 CHAPTERS = {
     "homing": ("Power-on", "The arm homes only after the lidar confirms its sweep volume is clear"),
-    "survey": ("360° survey", "Lidar SLAM + RGB-D keyframes map the room; the scene graph names the furniture"),
+    "survey": (
+        "360° survey",
+        "Lidar SLAM + RGB-D keyframes map the room; the scene graph names the furniture",
+    ),
     "find": ("Finding the child", "Head tracking with YOLOv8-Pose"),
     "observe_sitting": ("Observation", "3-D keypoints → RULA / REBA + left–right symmetry; spoken coaching"),
     "ppas": ("PPAS from VR", "The operator enters the PPAS stages with the headset panel, no keyboard"),
     "standing": ("Standing", "The operator sets the position from VR; indicators follow"),
     "fall": ("Fall check", "Impact + lying → “are you OK?”; the operator confirms from VR"),
     "teleop": ("Operator takes over", "VR teleoperation: the coach goes quiet, the operator drives"),
-    "drive": ("Safety barrier", "Stick full forward toward the child: the CBF on the robot's measured footprint stops the base"),
+    "drive": (
+        "Safety barrier",
+        "Stick full forward toward the child: the CBF on the robot's measured footprint stops the base",
+    ),
     "teleop_end": ("Back off", "The operator reverses and releases control"),
     "stow": ("End of session", "Arm back to rest, checking clearance on the way down"),
     "close": ("End of session", "Arm back to rest, checking clearance on the way down"),
 }
-MODES = {"autonomous": "AUTONOMOUS", "survey": "SURVEY", "teleop": "OPERATOR (VR)", "fall_response": "FALL CHECK",
-         "safe_stop": "SAFE STOP"}
+MODES = {
+    "autonomous": "AUTONOMOUS",
+    "survey": "SURVEY",
+    "teleop": "OPERATOR (VR)",
+    "fall_response": "FALL CHECK",
+    "safe_stop": "SAFE STOP",
+}
 
 
 def font(size: int, bold: bool = False):
@@ -151,7 +162,9 @@ class Renderer:
             look = bp + np.array([0.0, -0.15, 0.6])
         self._look = look if self._look is None else 0.92 * self._look + 0.08 * look
         self.cam.lookat[:] = self._look
-        zoom = {"homing": 3.2, "stow": 3.2, "close": 3.2, "drive": 3.8, "teleop": 4.0, "teleop_end": 4.0}.get(phase, 4.6)
+        zoom = {"homing": 3.2, "stow": 3.2, "close": 3.2, "drive": 3.8, "teleop": 4.0, "teleop_end": 4.0}.get(
+            phase, 4.6
+        )
         self.cam.distance = zoom if not hasattr(self, "_dist") else 0.95 * self._dist + 0.05 * zoom
         self._dist = self.cam.distance
         self.cam.azimuth = 58 + 18 * math.sin(v / 23.0)
@@ -169,20 +182,36 @@ class Renderer:
                 mj.mjv_connector(sc.geoms[sc.ngeom], mj.mjtGeom.mjGEOM_LINE, 1.0, o, hit)
                 sc.geoms[sc.ngeom].rgba[:] = [1.0, 0.3, 0.2, 0.35]
                 sc.ngeom += 1
-            mj.mjv_initGeom(sc.geoms[sc.ngeom], mj.mjtGeom.mjGEOM_SPHERE, np.array([0.018, 0, 0]), hit,
-                            np.eye(3).flatten(), np.array([1.0, 0.15, 0.1, 1.0], np.float32))
+            mj.mjv_initGeom(
+                sc.geoms[sc.ngeom],
+                mj.mjtGeom.mjGEOM_SPHERE,
+                np.array([0.018, 0, 0]),
+                hit,
+                np.eye(3).flatten(),
+                np.array([1.0, 0.15, 0.1, 1.0], np.float32),
+            )
             sc.ngeom += 1
         # CBF footprint (base frame circles) projected on the floor; red when a barrier is active
-        active = bool(step and (step.get("teleop") or {}).get("barrier") and step["teleop"]["barrier"].get("active"))
+        active = bool(
+            step and (step.get("teleop") or {}).get("barrier") and step["teleop"]["barrier"].get("active")
+        )
         rgba = np.array([0.95, 0.2, 0.2, 0.45] if active else [0.1, 0.85, 0.55, 0.35], np.float32)
         for c in (step or {}).get("circles", []):
             if sc.ngeom >= sc.maxgeom:
                 break
             x, y, r = c
-            p = bp + np.array([math.cos(yaw) * x - math.sin(yaw) * y, math.sin(yaw) * x + math.cos(yaw) * y, 0])
+            p = bp + np.array(
+                [math.cos(yaw) * x - math.sin(yaw) * y, math.sin(yaw) * x + math.cos(yaw) * y, 0]
+            )
             p[2] = 0.006
-            mj.mjv_initGeom(sc.geoms[sc.ngeom], mj.mjtGeom.mjGEOM_CYLINDER, np.array([r, 0.004, 0]), p,
-                            np.eye(3).flatten(), rgba)
+            mj.mjv_initGeom(
+                sc.geoms[sc.ngeom],
+                mj.mjtGeom.mjGEOM_CYLINDER,
+                np.array([r, 0.004, 0]),
+                p,
+                np.eye(3).flatten(),
+                rgba,
+            )
             sc.ngeom += 1
         return self.r.render()[:, :, ::-1].copy()  # BGR
 
@@ -223,9 +252,15 @@ class Renderer:
             hw, hh = int(hc.shape[1] * s), int(hc.shape[0] * s)
             x0, y0 = W - hw - 18, 44
             rounded(d, (x0 - 6, y0 - 26, x0 + hw + 6, y0 + hh + 6), (12, 14, 20, 215), 10)
-            d.text((x0 + 2, y0 - 22), "Head camera (D435i, simulated) · YOLOv8-Pose", font=font(13, True),
-                   fill=(220, 225, 235))
-            canvas.paste(Image.fromarray(cv2.resize(hc, (hw, hh), interpolation=cv2.INTER_AREA)[:, :, ::-1]), (x0, y0))
+            d.text(
+                (x0 + 2, y0 - 22),
+                "Head camera (D435i, simulated) · YOLOv8-Pose",
+                font=font(13, True),
+                fill=(220, 225, 235),
+            )
+            canvas.paste(
+                Image.fromarray(cv2.resize(hc, (hw, hh), interpolation=cv2.INTER_AREA)[:, :, ::-1]), (x0, y0)
+            )
             ybot = y0 + hh + 14
         else:
             ybot = 18
@@ -254,20 +289,29 @@ class Renderer:
         if step and phase not in ("homing", "survey") and ps:
             x0 = W - 18 - 440
             rows = []
-            rows.append(f"{ps.get('position_label', '')}  ·  {ps.get('view_label', '')}  ·  3-D alignment vs gravity")
+            rows.append(
+                f"{ps.get('position_label', '')}  ·  {ps.get('view_label', '')}  ·  3-D alignment vs gravity"
+            )
             ma = ps.get("most_asym")
             met = ps.get("metrics") or {}
             if ma:
                 rows.append(f"Most asymmetric: {ma['joint']}  {ma['deg']:.0f}°")
             if met.get("symmetry_index") is not None:
-                rows.append(f"Symmetry index: {met['symmetry_index']:.1f}°   RULA {step.get('rula') or '–'} · REBA {step.get('reba') or '–'}")
+                rows.append(
+                    f"Symmetry index: {met['symmetry_index']:.1f}°   RULA {step.get('rula') or '–'} · REBA {step.get('reba') or '–'}"
+                )
             pp = ps.get("ppas_prompt") or ps.get("message")
             if pp:
                 rows.append(f"PPAS: {pp}")
             hh = 36 + 22 * len(rows)
             if ybot + hh < 520:
                 rounded(d, (x0, ybot, W - 18, ybot + hh), (12, 14, 20, 210), 10)
-                d.text((x0 + 14, ybot + 8), "Postural analysis (CP layer)", font=font(14, True), fill=(140, 200, 255))
+                d.text(
+                    (x0 + 14, ybot + 8),
+                    "Postural analysis (CP layer)",
+                    font=font(14, True),
+                    fill=(140, 200, 255),
+                )
                 for j, r_ in enumerate(rows):
                     d.text((x0 + 14, ybot + 32 + 22 * j), r_, font=font(15), fill=(230, 232, 238))
                 ybot += hh + 10
@@ -277,12 +321,31 @@ class Renderer:
             x0 = W - 18 - 440
             b = tel.get("barrier") or {}
             note = tel.get("note") or ""
-            rounded(d, (x0, ybot, W - 18, ybot + 74), (40, 12, 12, 220) if b.get("active") else (12, 14, 20, 210), 10)
-            d.text((x0 + 14, ybot + 8), "VR teleop · Control Barrier Function", font=font(14, True), fill=(255, 190, 120))
-            d.text((x0 + 14, ybot + 30), f"base v = {tel.get('v', 0):+.2f} m/s   barrier h_min = {b.get('h_min', float('nan')):.2f}",
-                   font=font(15), fill=(235, 235, 240))
+            rounded(
+                d,
+                (x0, ybot, W - 18, ybot + 74),
+                (40, 12, 12, 220) if b.get("active") else (12, 14, 20, 210),
+                10,
+            )
+            d.text(
+                (x0 + 14, ybot + 8),
+                "VR teleop · Control Barrier Function",
+                font=font(14, True),
+                fill=(255, 190, 120),
+            )
+            d.text(
+                (x0 + 14, ybot + 30),
+                f"base v = {tel.get('v', 0):+.2f} m/s   barrier h_min = {b.get('h_min', float('nan')):.2f}",
+                font=font(15),
+                fill=(235, 235, 240),
+            )
             msg = note.split(";")[0] if note else "free path"
-            d.text((x0 + 14, ybot + 50), msg[:58], font=font(14), fill=(255, 150, 150) if b.get("active") else (170, 220, 170))
+            d.text(
+                (x0 + 14, ybot + 50),
+                msg[:58],
+                font=font(14),
+                fill=(255, 150, 150) if b.get("active") else (170, 220, 170),
+            )
             ybot += 84
         # the operator's headset view (bottom left)
         ty = H - 150
@@ -292,15 +355,25 @@ class Renderer:
             vw, vh = 528, 297
             x0, y0 = 18, H - 18 - vh
             rounded(d, (x0 - 6, y0 - 28, x0 + vw + 6, y0 + vh + 6), (60, 30, 110, 225), 10)
-            d.text((x0 + 4, y0 - 23), "Operator's headset view (VR web client, live)", font=font(14, True),
-                   fill=(235, 225, 255))
-            canvas.paste(Image.fromarray(cv2.resize(vv, (vw, vh), interpolation=cv2.INTER_AREA)[:, :, ::-1]), (x0, y0))
+            d.text(
+                (x0 + 4, y0 - 23),
+                "Operator's headset view (VR web client, live)",
+                font=font(14, True),
+                fill=(235, 225, 255),
+            )
+            canvas.paste(
+                Image.fromarray(cv2.resize(vv, (vw, vh), interpolation=cv2.INTER_AREA)[:, :, ::-1]), (x0, y0)
+            )
             ty = y0 - 28 - 46
             sub_x0, sub_x1 = x0 + vw + 22, W - 18
         # VR operator actions (toasts, 3 s of video)
         toasts = [e for e in self.panel if 0 <= v - self.tl.video(e["t"]) < 3.0]
         for e in toasts[-2:]:
-            txt = f"VR panel → {e['label']}" if e["kind"] == "panel" else f"Voice relay: “{e['heard']}” → “{e['said']}”"
+            txt = (
+                f"VR panel → {e['label']}"
+                if e["kind"] == "panel"
+                else f"Voice relay: “{e['heard']}” → “{e['said']}”"
+            )
             tw = d.textlength(txt, font=font(17, True))
             rounded(d, (18, ty, 18 + tw + 52, ty + 36), (120, 60, 200, 230), 10)
             d.ellipse((30, ty + 12, 42, ty + 24), fill=(255, 255, 255))
@@ -335,7 +408,7 @@ class Renderer:
             i = int((offset_s + self.tl.video(e["t0"])) * SR)
             n = min(len(a), len(buf) - i)
             if n > 0:
-                buf[i:i + n] += a[:n] * (0.9 if e["who"] == "robot" else 0.75)
+                buf[i : i + n] += a[:n] * (0.9 if e["who"] == "robot" else 0.75)
         buf = np.clip(buf, -1, 1)
         with wave.open(str(path), "wb") as w:
             w.setnchannels(1)
@@ -346,9 +419,34 @@ class Renderer:
 
 def encode(frames, path: Path) -> None:
     tmp = path.with_name(path.stem + ".part.mp4")
-    p = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}",
-                          "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-                          "-pix_fmt", "yuv420p", str(tmp)], stdin=subprocess.PIPE)
+    p = subprocess.Popen(
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "bgr24",
+            "-s",
+            f"{W}x{H}",
+            "-r",
+            str(FPS),
+            "-i",
+            "-",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "20",
+            "-pix_fmt",
+            "yuv420p",
+            str(tmp),
+        ],
+        stdin=subprocess.PIPE,
+    )
     for f in frames:
         p.stdin.write(np.ascontiguousarray(f).tobytes())
     p.stdin.close()
@@ -374,7 +472,9 @@ def main() -> None:
         for s in a.stills.split(","):
             v = R.tl.video(R.tl.t0 + float(s))
             R._look = None
-            cv2.imwrite(str(out / f"still_{float(s):05.0f}.jpg"), R.compose(v), [cv2.IMWRITE_JPEG_QUALITY, 92])
+            cv2.imwrite(
+                str(out / f"still_{float(s):05.0f}.jpg"), R.compose(v), [cv2.IMWRITE_JPEG_QUALITY, 92]
+            )
         print(f"video length {R.tl.duration:.1f} s")
         return
     n = int(R.tl.duration * FPS)
